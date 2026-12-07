@@ -1855,18 +1855,25 @@ function brandForm() {
       (d.colour ? '<button class="btn" type="button" data-brand="no-colour">Use the standard green</button>' : "") + '</div><p class="small muted">Used for the top bar, buttons and the results PDF.</p></div>' +
     '<div class="row"><button class="btn primary"' + dis + ">" + (acct.busy ? "Saving…" : "Save branding") + '</button><button class="btn" type="button" data-brand="reset">Undo changes</button></div></form></section>';
 }
+// Shrink a picture (a file, or a web address that allows it) to at most 320px, as a data URL.
+function shrinkLogo(src, done) {
+  var img = new Image(), url = typeof src === "string" ? src : URL.createObjectURL(src);
+  if (typeof src === "string") img.crossOrigin = "anonymous";
+  img.onload = function () {
+    try {
+      var max = 320, k = Math.min(1, max / Math.max(img.width, img.height)), w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k));
+      var c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d").drawImage(img, 0, 0, w, h);
+      var png = c.toDataURL("image/png"), data = png.length < 180000 ? png : c.toDataURL("image/jpeg", 0.85);
+      done({ logo: data, logoW: w, logoH: h });
+    } catch (e) { toast("That website doesn't let other sites use its picture. Save the picture and upload it instead."); }
+    if (typeof src !== "string") URL.revokeObjectURL(url);
+  };
+  img.onerror = function () { if (typeof src !== "string") URL.revokeObjectURL(url); toast("Couldn't read that picture"); };
+  img.src = url;
+}
 function readLogo(file) {
   if (!/^image\//.test(file.type)) { toast("Choose a picture file"); return; }
-  var img = new Image(), url = URL.createObjectURL(file);
-  img.onload = function () {
-    var max = 320, k = Math.min(1, max / Math.max(img.width, img.height)), w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k));
-    var c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d").drawImage(img, 0, 0, w, h);
-    var png = c.toDataURL("image/png"), data = png.length < 180000 ? png : c.toDataURL("image/jpeg", 0.85);
-    URL.revokeObjectURL(url);
-    brandDraft.logo = data; brandDraft.logoW = w; brandDraft.logoH = h; renderAcct();
-  };
-  img.onerror = function () { URL.revokeObjectURL(url); toast("Couldn't read that picture"); };
-  img.src = url;
+  shrinkLogo(file, function (r) { Object.assign(brandDraft, r); renderAcct(); });
 }
 function saveBrand() {
   var d = brandDraft, name = val("br-name");
@@ -2074,6 +2081,7 @@ function superConsole() {
       out += '<p class="small muted">Removing an admin keeps them in the club as an ordinary member.</p>';
       if (sup.hasLegacy) out += '<h3>Original data</h3><p class="small">Copy the anglers, waters and matches from before clubs existed into ' + esc(c.name) + '. Records with the same id are overwritten; the originals stay as they are.</p>' +
         '<div class="row"><button class="btn' + (armed("legacy-" + c.code) ? " confirm" : "") + '" type="button" data-sup="legacy" data-code="' + esc(c.code) + '"' + dis + ">" + (armed("legacy-" + c.code) ? "Tap again to copy" : "Copy original data into this club") + "</button></div>";
+      out += supBrandForm(c, dis);
       out += "</div>";
     }
     return out + "</div>";
@@ -2107,6 +2115,38 @@ function sendAdminLink(code, email, name) {
     renderGate();
   }).catch(function (e) { toast("Couldn't make the link: " + errText(e)); });
 }
+/* Super User: a club's logo and colour (club admins can change these too) */
+var supBrand = null; // { code, logo, logoW, logoH, colour }
+function supBrandForm(c, dis) {
+  if (!supBrand || supBrand.code !== c.code) supBrand = Object.assign({ code: c.code }, brandOf(c));
+  var d = supBrand, col = d.colour || BRAND_DEFAULT;
+  return '<h3>Branding</h3><div class="brand-preview" style="background:' + esc(col) + ";color:" + textOn(col) + '">' + (d.logo ? '<img class="club-logo" src="' + esc(d.logo) + '" alt="">' : "") +
+      '<span class="club-title">' + esc(c.name) + "<small>Fishing Match Manager</small></span></div>" +
+    '<form data-sup-form="brand" class="gate-form">' +
+    '<div class="field"><label>Logo</label><div class="row"><label class="btn">' + (d.logo ? "Change logo" : "Upload logo") + '<input type="file" id="sb-logo" accept="image/*" hidden></label>' +
+      (d.logo ? '<button class="btn" type="button" data-sup="sb-no-logo">Remove logo</button>' : "") + "</div>" +
+      '<div class="row sup-add"><input type="url" id="sb-logo-url" placeholder="Or paste the logo\'s web address" aria-label="Logo web address"' + dis + '><button class="btn" type="button" data-sup="sb-url"' + dis + ">Use it</button></div></div>" +
+    '<div class="field"><label for="sb-colour">Club colour</label><div class="row"><input type="color" id="sb-colour" value="' + esc(col) + '"' + dis + '>' +
+      '<input type="text" id="sb-hex" value="' + esc(col) + '" maxlength="7" aria-label="Colour code" style="max-width:7.5em"' + dis + '>' +
+      (d.colour ? '<button class="btn" type="button" data-sup="sb-no-colour">Standard green</button>' : "") + "</div></div>" +
+    '<div class="row"><button class="btn primary"' + dis + ">" + (sup.busy ? "Saving…" : "Save branding") + "</button></div></form>";
+}
+function saveSupBrand(code) {
+  var d = supBrand, branding = {};
+  if (!d || d.code !== code) return;
+  if (d.logo) { branding.logo = d.logo; branding.logoW = d.logoW; branding.logoH = d.logoH; }
+  if (d.colour) branding.colour = d.colour;
+  sup.busy = true; renderGate();
+  clubRef(code).update({ branding: branding }).then(function () { supBrand = null; return loadClubs(); })
+    .then(function () { toast("Branding saved"); }, function (e) { toast("Couldn't save (" + (e.code || e.message) + ")"); })
+    .then(function () { sup.busy = false; renderGate(); });
+}
+document.addEventListener("change", function (ev) {
+  var t = ev.target; if (!t || !supBrand) return;
+  if (t.id === "sb-logo" && t.files[0]) { var f = t.files[0]; t.value = ""; shrinkLogo(f, function (r) { Object.assign(supBrand, r); renderGate(); }); }
+  if (t.id === "sb-colour") { supBrand.colour = t.value; renderGate(); }
+  if (t.id === "sb-hex") { var v = t.value.trim(); if (v[0] !== "#") v = "#" + v; if (/^#[0-9a-f]{6}$/i.test(v)) { supBrand.colour = v.toLowerCase(); renderGate(); } else toast("Enter a colour code like #2E709B"); }
+});
 function saveDetails(code) {
   var name = val("ed-name");
   if (!name) { toast("Enter the club's name"); return; }
@@ -2146,13 +2186,17 @@ document.addEventListener("click", function (ev) {
       clubRef(sup.open).collection("members").doc(uid).update({ role: "user" }).then(function () { toast("Removed as admin. They're still a member."); }, function (e) { toast("Couldn't change it (" + e.code + ")"); });
       break;
     case "legacy": if (!armed("legacy-" + code)) return armSup("legacy-" + code); ui.armed = null; copyLegacy(code); break;
+    case "sb-no-logo": if (supBrand) { supBrand.logo = ""; supBrand.logoW = supBrand.logoH = 0; renderGate(); } break;
+    case "sb-no-colour": if (supBrand) { supBrand.colour = ""; renderGate(); } break;
+    case "sb-url": var u = val("sb-logo-url"); if (!/^https:\/\//.test(u)) { toast("Paste a web address starting https://"); break; }
+      shrinkLogo(u, function (r) { if (supBrand) { Object.assign(supBrand, r); renderGate(); } }); break;
   }
 });
 document.addEventListener("submit", function (ev) {
   var f = ev.target.closest && ev.target.closest("[data-sup-form]"); if (!f) return;
   ev.preventDefault();
   var k = f.getAttribute("data-sup-form");
-  if (k === "add-club") addClub(); else if (k === "add-admin") addAdmin(sup.open); else if (k === "details") saveDetails(sup.open);
+  if (k === "add-club") addClub(); else if (k === "add-admin") addAdmin(sup.open); else if (k === "details") saveDetails(sup.open); else if (k === "brand") saveSupBrand(sup.open);
 });
 
 /* ---------- club admins: members ---------- */
