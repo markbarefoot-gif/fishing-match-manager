@@ -15,6 +15,10 @@ service cloud.firestore {
       return isSuper() || (verified() && exists(memberPath(club)) && get(memberPath(club)).data.role == 'admin');
     }
 
+    // A Match Admin runs matches and looks after anglers (contact details, invites), but can't change waters, branding or members.
+    function isMatchAdmin(club) {
+      return isAdmin(club) || (verified() && exists(memberPath(club)) && get(memberPath(club)).data.role == 'match');
+    }
     function isMember(club) { return isSuper() || (signedIn() && exists(memberPath(club))); }
     function invitePath(id) { return /databases/$(database)/documents/invites/$(id); }
 
@@ -26,21 +30,21 @@ service cloud.firestore {
       allow update: if isSuper() || (isAdmin(club)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'branding']));
 
-      match /anglers/{id} { allow read: if isMember(club); allow write: if isAdmin(club); }
+      match /anglers/{id} { allow read: if isMember(club); allow write: if isMatchAdmin(club); }
       match /waters/{id}  { allow read: if isMember(club); allow write: if isAdmin(club); }
-      match /matches/{id} { allow read: if isMember(club); allow write: if isAdmin(club); }
+      match /matches/{id} { allow read: if isMember(club); allow write: if isMatchAdmin(club); }
       match /private/{doc} { allow read, write: if isAdmin(club); }
       // Anglers' email addresses, phone numbers and invite status. Admins only, so members can't see each other's emails.
       match /contacts/{anglerId} {
-        allow read, delete: if isAdmin(club);
-        allow create, update: if isAdmin(club)
+        allow read, delete: if isMatchAdmin(club);
+        allow create, update: if isMatchAdmin(club)
           && request.resource.data.keys().hasOnly(['email', 'phone', 'invite', 'invitedAt'])
           && request.resource.data.email is string
           && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 30));
       }
 
       match /members/{uid} {
-        allow read: if (signedIn() && request.auth.uid == uid) || isAdmin(club);
+        allow read: if (signedIn() && request.auth.uid == uid) || isMatchAdmin(club);
         // Joining: only yourself, only as a member, and only with an invite for this club and your email.
         allow create: if signedIn() && request.auth.uid == uid
           && request.resource.data.keys().hasOnly(['role', 'email', 'name', 'joinedAt', 'invite'])
@@ -52,7 +56,7 @@ service cloud.firestore {
         // Admins change roles; anyone can leave.
         allow update: if isAdmin(club)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
-          && request.resource.data.role in ['admin', 'user'];
+          && request.resource.data.role in ['admin', 'match', 'user'];
         allow delete: if isAdmin(club) || (signedIn() && request.auth.uid == uid);
       }
     }
@@ -60,12 +64,12 @@ service cloud.firestore {
     // An invite emailed by a club admin. Its id is long and random, and is the link's secret.
     match /invites/{id} {
       allow get: if true;
-      allow list: if isAdmin(resource.data.club);
-      allow create: if isAdmin(request.resource.data.club)
+      allow list: if isMatchAdmin(resource.data.club);
+      allow create: if isMatchAdmin(request.resource.data.club)
         && id.size() >= 20
         && request.resource.data.keys().hasOnly(['club', 'clubName', 'email', 'createdAt', 'invitedBy'])
         && request.resource.data.email is string && request.resource.data.email == request.resource.data.email.lower();
-      allow delete: if isAdmin(resource.data.club)
+      allow delete: if isMatchAdmin(resource.data.club)
         || (signedIn() && request.auth.token.email.lower() == resource.data.email);
     }
 

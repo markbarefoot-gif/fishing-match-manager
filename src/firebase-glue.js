@@ -2,7 +2,7 @@
 var CFG = window.MATCHDAY_CONFIG || {};
 var LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 var fs = null, auth = null, fns = null, me = null, isSuper = false;
-var clubCode = null, club = null, role = null; // role: "super" | "admin" | "user" | null (viewer)
+var clubCode = null, club = null, role = null; // role: "super" | "admin" | "match" (Match Admin) | "user" | null (viewer)
 var members = [], allClubs = [];
 var acct = { panel: false, busy: false };
 var gate = { view: "signin", busy: false, msg: "", err: "" };
@@ -163,9 +163,10 @@ function watchRole() {
   if (membersUnsub) { membersUnsub(); membersUnsub = null; }
   role = null; members = [];
   function done() {
-    readOnly = !(role === "super" || (role === "admin" && me && me.emailVerified));
-    if (role === "super" || role === "admin") { watchMembers(); watchContacts(); }
-    render(); renderAcct();
+    readOnly = !(role === "super" || ((role === "admin" || role === "match") && me && me.emailVerified));
+    if (role === "super" || role === "admin" || role === "match") { watchMembers(); watchContacts(); }
+    if (typeof route === "function") route(); else render();
+    renderAcct();
   }
   if (!me) { done(); return; }
   if (isSuper) { role = "super"; done(); return; }
@@ -177,7 +178,7 @@ function watchMembers() {
   if (membersUnsub) return;
   membersUnsub = clubRef().collection("members").onSnapshot(function (snap) {
     members = snap.docs.map(function (d) { var o = d.data(); o.uid = d.id; return o; })
-      .sort(function (a, b) { return (a.role !== "admin") - (b.role !== "admin") || String(a.name || a.email).localeCompare(String(b.name || b.email)); });
+      .sort(function (a, b) { return (ROLE_ORDER[a.role] || 9) - (ROLE_ORDER[b.role] || 9) || String(a.name || a.email).localeCompare(String(b.name || b.email)); });
     renderAcct();
   }, function () {});
 }
@@ -230,7 +231,9 @@ function copyInvite(anglerId) {
   if (c && c.invite) copyText(inviteUrl(c.invite), "Invite link copied. It only works for " + c.email + ".");
 }
 window.FMM = {
-  isAdmin: function () { return role === "admin" || role === "super"; },
+  isAdmin: function () { return role === "admin" || role === "super" || role === "match"; }, // anglers, contact details, invites
+  matchOnly: function () { return role === "match"; },
+  resultsOnly: function () { return role === "user"; }, // members see results only // Match Admin: no waters, branding or members
   contact: function (id) { return contacts[id] || null; },
   joined: function (email) { email = String(email || "").toLowerCase(); return !!email && members.some(function (m) { return m.email === email; }); },
   setEmail: setContact,
@@ -688,7 +691,8 @@ function importFile(file) {
 }
 
 /* ---------- account bar and club panel ---------- */
-var ROLE_NAME = { super: "Super User", admin: "Admin", user: "Member" };
+var ROLE_NAME = { super: "Super User", admin: "Club Admin", match: "Match Admin", user: "Member" };
+var ROLE_ORDER = { admin: 1, match: 2, user: 3 };
 function renderAcct() {
   var bar = document.getElementById("acct"), panel = document.getElementById("acct-panel");
   if (!bar || !panel || !clubCode) return;
@@ -703,16 +707,17 @@ function renderAcct() {
   panel.hidden = !acct.panel;
   if (!acct.panel) { panel.innerHTML = ""; return; }
   var p = "";
-  if (me && !me.emailVerified && role === "admin") p += '<div class="banner warn">Confirm your email address to make changes. <button class="linkbtn" type="button" data-acct="verify">Send the email again</button></div>';
+  if (me && !me.emailVerified && (role === "admin" || role === "match")) p += '<div class="banner warn">Confirm your email address to make changes. <button class="linkbtn" type="button" data-acct="verify">Send the email again</button></div>';
   if (admin) {
     p += '<section class="station"><div class="station-head"><h3>' + esc((club && club.name) || "") + '</h3><span class="aside">Club code <b>' + esc(clubCode) + "</b></span></div>" +
       '<p>Invite anglers from the <a href="#anglers">Anglers</a> tab: add their email, then tap <b>Invite</b>. Only members can see the club\'s results.</p></section>';
     p += brandForm();
-    p += '<section class="station"><div class="station-head"><h3>Members</h3><span class="aside">Admins can change anglers, waters and matches</span></div><ul class="org-list">' +
+    p += '<section class="station"><div class="station-head"><h3>Members</h3><span class="aside">Match Admins run matches and look after anglers. Club Admins can also change waters, branding and members.</span></div><ul class="org-list">' +
       (members.length ? members.map(function (m) {
         var self = me && m.uid === me.uid;
-        return "<li><span>" + esc(m.name || m.email) + ' <span class="muted small">' + esc(m.email) + "</span> · " + (m.role === "admin" ? "<b>Admin</b>" : "Member") + '</span><span class="row">' +
-          (self ? "" : '<button class="btn sm" type="button" data-acct="role" data-uid="' + esc(m.uid) + '" data-role="' + (m.role === "admin" ? "user" : "admin") + '">' + (m.role === "admin" ? "Make member" : "Make admin") + "</button>" +
+        return "<li><span>" + esc(m.name || m.email) + ' <span class="muted small">' + esc(m.email) + "</span>" + (self ? " · <b>" + esc(ROLE_NAME[m.role] || "Member") + "</b>" : "") + '</span><span class="row">' +
+          (self ? "" : '<select data-acct-role data-uid="' + esc(m.uid) + '" aria-label="' + esc(m.name || m.email) + ' role">' +
+            [["user", "Member"], ["match", "Match Admin"], ["admin", "Club Admin"]].map(function (o) { return '<option value="' + o[0] + '"' + ((m.role || "user") === o[0] ? " selected" : "") + ">" + o[1] + "</option>"; }).join("") + "</select>" +
             '<button class="btn sm danger' + (armed("rm-" + m.uid) ? " confirm" : "") + '" type="button" data-acct="rm" data-uid="' + esc(m.uid) + '">' + (armed("rm-" + m.uid) ? "Tap again" : "Remove") + "</button>") + "</span></li>";
       }).join("") : '<li class="muted">No members yet.</li>') + "</ul></section>";
     p += '<section class="station"><div class="station-head"><h3>Backup</h3></div><div class="row"><button class="btn" type="button" data-acct="backup">Download backup</button>' +
@@ -748,6 +753,7 @@ document.addEventListener("click", function (ev) {
   }
 });
 document.addEventListener("change", function (ev) {
+  if (ev.target && ev.target.hasAttribute && ev.target.hasAttribute("data-acct-role")) { setRole(ev.target.getAttribute("data-uid"), ev.target.value); return; }
   if (ev.target && ev.target.id === "import-file" && ev.target.files[0]) { importFile(ev.target.files[0]); ev.target.value = ""; }
 });
 boot();
