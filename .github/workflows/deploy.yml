@@ -1,5 +1,11 @@
 name: Deploy to Firebase
 
+# A push deploys only the parts that changed:
+#   public/                              -> site (about 30 seconds)
+#   firestore.rules, firestore.indexes.json -> database rules and indexes
+#   functions/                           -> Cloud Functions (about 2 minutes)
+#   firebase.json or this file           -> everything
+# "Run workflow" on the Actions tab always deploys everything.
 on:
   push:
     branches: [main]
@@ -14,19 +20,58 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Work out what changed
+        id: what
+        env:
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != "push" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "Full deploy"
+            echo "only=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+          echo "Changed files:"; echo "$changed"
+          if grep -qE '^(firebase\.json|\.firebaserc|\.github/workflows/)' <<< "$changed"; then
+            echo "only=" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          targets=""
+          grep -q '^public/' <<< "$changed" && targets="$targets,hosting"
+          grep -qE '^firestore\.(rules|indexes\.json)$' <<< "$changed" && targets="$targets,firestore"
+          grep -q '^functions/' <<< "$changed" && targets="$targets,functions"
+          targets="${targets#,}"
+          if [ -z "$targets" ]; then
+            echo "Nothing to deploy"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Deploying: $targets"
+            echo "only=$targets" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/setup-node@v6
+        if: steps.what.outputs.skip != 'true'
         with:
           node-version: 22
 
       - name: Install function dependencies
+        if: steps.what.outputs.skip != 'true' && (steps.what.outputs.only == '' || contains(steps.what.outputs.only, 'functions'))
         working-directory: functions
         run: npm ci
 
       - name: Deploy
+        if: steps.what.outputs.skip != 'true'
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          ONLY: ${{ steps.what.outputs.only }}
         run: |
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-key.json"
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
-          npx -y firebase-tools@latest deploy --project fishing-match-manager --non-interactive --force
+          if [ -n "$ONLY" ]; then
+            npx -y firebase-tools@latest deploy --project fishing-match-manager --non-interactive --force --only "$ONLY"
+          else
+            npx -y firebase-tools@latest deploy --project fishing-match-manager --non-interactive --force
+          fi
