@@ -80,7 +80,7 @@ main { padding-block: 20px 60px; display: grid; gap: 18px; }
 .field { display: grid; gap: 4px; min-width: 0; }
 .field label { font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
 .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
-input[type="text"], input[type="date"], input[type="number"], input[type="search"], input[type="email"], input[type="password"], textarea, select {
+input[type="text"], input[type="date"], input[type="number"], input[type="search"], input[type="email"], input[type="tel"], input[type="password"], textarea, select {
   border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 8px 10px; min-width: 0; width: 100%; height: 42px; line-height: 1.2; }
 /* Safari (Mac and iPhone) gives date boxes their own size and ignores width:100% */
 input[type="date"] { -webkit-appearance: none; appearance: none; display: block; max-width: 100%; min-width: 0; text-align: left; }
@@ -147,6 +147,7 @@ textarea.fb { width: 100%; min-height: 220px; border: 1px solid var(--line); bac
 .list-item .grow { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 .angler-contact { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 100%; }
 .angler-contact input[type=email] { flex: 1 1 200px; min-width: 0; }
+.angler-contact input[type=tel] { flex: 1 1 140px; min-width: 0; }
 .import-box { display: grid; gap: 8px; }
 .import-box textarea { width: 100%; font: inherit; }
 .list-item.inactive .grow { color: var(--muted); text-decoration: line-through; }
@@ -1192,42 +1193,49 @@ function matchPdf(m) {
   }).catch(function () { toast("Couldn't make the PDF. Check your connection and try again."); });
 }
 
-/* ---------- angler import: "name, email" per line, from a pasted list or a CSV file ---------- */
+/* ---------- angler import: "name, email, phone" per line, from a pasted list or a CSV file ---------- */
 var EMAIL_RX = /^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/;
+function isPhone(c) { return /^\+?[\d\s().-]+$/.test(c) && c.replace(/\D/g, "").length >= 7; }
 function parseAnglerList(text) {
   var out = [], seen = {};
   String(text || "").split(/\r?\n/).forEach(function (line) {
     var cells = line.split(/[,;\t]/).map(function (c) { return c.trim().replace(/^"|"$/g, "").trim(); }).filter(Boolean);
     if (!cells.length) return;
-    if (line.indexOf("@") < 0 && /\bname\b/i.test(line) && /mail/i.test(line)) return; // a header row
-    var email = "", nameParts = [];
-    cells.forEach(function (c) { var m = c.match(/<?([^<>\s]+@[^<>\s]+)>?/); if (!email && m && EMAIL_RX.test(m[1])) { email = m[1].toLowerCase(); var rest = c.replace(m[0], "").trim(); if (rest) nameParts.push(rest); } else nameParts.push(c); });
+    if (line.indexOf("@") < 0 && /\bname\b/i.test(line) && /mail|phone|mobile|number|tel/i.test(line)) return; // a header row
+    var email = "", phone = "", nameParts = [];
+    cells.forEach(function (c) {
+      var m = c.match(/<?([^<>\s]+@[^<>\s]+)>?/);
+      if (!email && m && EMAIL_RX.test(m[1])) { email = m[1].toLowerCase(); var rest = c.replace(m[0], "").trim(); if (rest) nameParts.push(rest); }
+      else if (!phone && isPhone(c)) phone = c.replace(/\s+/g, " ");
+      else nameParts.push(c);
+    });
     var name = nameParts.join(" ").replace(/["']/g, function (q) { return q === "'" ? q : ""; }).replace(/\s+/g, " ").trim();
     if (!name) return;
     var key = name.toLowerCase(); if (seen[key]) return; seen[key] = 1;
-    out.push({ name: name, email: email });
+    out.push({ name: name, email: email, phone: phone });
   });
   return out;
 }
 function importAnglers(text) {
   var rows = parseAnglerList(text);
-  if (!rows.length) { toast("No names found. Put one angler per line: name, email"); return; }
+  if (!rows.length) { toast("No names found. Put one angler per line: name, email, phone"); return; }
   var added = 0, updated = 0, noEmail = 0, writes = [];
+  function patchFor(r) { var p = {}; if (r.email) p.email = r.email; if (r.phone) p.phone = r.phone; return p; }
   rows.forEach(function (r) {
     if (!r.email) noEmail++;
     var a = state.anglers.find(function (x) { return x.name.toLowerCase() === r.name.toLowerCase(); });
     if (a) {
-      var c = window.FMM && FMM.contact(a.id);
-      if (r.email && window.FMM && (!c || c.email !== r.email)) { updated++; writes.push(FMM.setEmail(a.id, r.email)); }
+      var c = (window.FMM && FMM.contact(a.id)) || {};
+      if (window.FMM && ((r.email && c.email !== r.email) || (r.phone && c.phone !== r.phone))) { updated++; writes.push(FMM.saveContact(a.id, patchFor(r))); }
       if (a.active === false) writes.push(updDoc("anglers", a.id, { active: true }));
     } else {
       var id = newId("a"); added++;
-      writes.push(setDoc("anglers", id, { name: r.name, active: true, createdAt: new Date().toISOString() }).then(function () { if (r.email && window.FMM) return FMM.setEmail(id, r.email); }));
+      writes.push(setDoc("anglers", id, { name: r.name, active: true, createdAt: new Date().toISOString() }).then(function () { if ((r.email || r.phone) && window.FMM) return FMM.saveContact(id, patchFor(r)); }));
     }
   });
   Promise.all(writes).then(function () {
     ui.importOpen = false; render();
-    toast("Added " + added + " angler" + (added === 1 ? "" : "s") + (updated ? ", updated " + updated + " email" + (updated === 1 ? "" : "s") : "") + (noEmail ? ". " + noEmail + " had no email" : ""));
+    toast("Added " + added + " angler" + (added === 1 ? "" : "s") + (updated ? ", updated contact details for " + updated : "") + (noEmail ? ". " + noEmail + " had no email" : ""));
   }, function () { toast("Some anglers weren't saved. Check your connection and try again."); });
 }
 function anglerInviteCell(a) {
@@ -1236,7 +1244,9 @@ function anglerInviteCell(a) {
   var status = !email ? "" : FMM.joined(email) ? '<span class="pill finished">Joined</span>' :
     c.invite ? '<span class="small muted">Invited ' + esc(fmtDate(String(c.invitedAt || "").slice(0, 10))) + '</span><button class="linkbtn" data-act="invite" data-id="' + esc(a.id) + '">Send again</button><button class="linkbtn" data-act="copy-invite" data-id="' + esc(a.id) + '">Copy link</button>' :
     '<button class="btn sm" data-act="invite" data-id="' + esc(a.id) + '">Invite</button>';
-  return '<div class="angler-contact"><input type="email" id="em-' + esc(a.id) + '" data-act="angler-email" data-id="' + esc(a.id) + '" value="' + esc(email) + '" placeholder="Email (for an invite)" aria-label="' + esc(a.name) + ' email" autocomplete="off">' + status + "</div>";
+  return '<div class="angler-contact"><input type="email" id="em-' + esc(a.id) + '" data-act="angler-email" data-id="' + esc(a.id) + '" value="' + esc(email) + '" placeholder="Email (for an invite)" aria-label="' + esc(a.name) + ' email" autocomplete="off">' +
+    '<input type="tel" id="ph-' + esc(a.id) + '" data-act="angler-phone" data-id="' + esc(a.id) + '" value="' + esc(c.phone || "") + '" placeholder="Contact number" aria-label="' + esc(a.name) + ' contact number" autocomplete="off" maxlength="30">' +
+    (c.phone ? '<a class="linkbtn" href="tel:' + esc(String(c.phone).replace(/[^\d+]/g, "")) + '">Call</a>' : "") + status + "</div>";
 }
 
 function viewAnglers() {
@@ -1246,12 +1256,13 @@ function viewAnglers() {
   var list = state.anglers.slice().sort(function (a, b) { return (a.active === false) - (b.active === false) || a.name.localeCompare(b.name); });
   var h = '<section class="station"><div class="station-head"><h2>Anglers</h2><span class="aside">' + activeAnglers().length + " active</span></div>" +
     '<form class="row" data-form="add-angler"><input type="text" id="add-angler" placeholder="Angler\'s name" aria-label="Angler\'s name" style="flex:1 1 220px"' + dis + ">" +
-    (window.FMM && FMM.isAdmin() ? '<input type="email" id="add-angler-email" placeholder="Email (optional)" aria-label="Angler\'s email" autocomplete="off" style="flex:1 1 220px"' + dis + ">" : "") +
+    (window.FMM && FMM.isAdmin() ? '<input type="email" id="add-angler-email" placeholder="Email (optional)" aria-label="Angler\'s email" autocomplete="off" style="flex:1 1 220px"' + dis + ">" +
+      '<input type="tel" id="add-angler-phone" placeholder="Contact number (optional)" aria-label="Angler\'s contact number" autocomplete="off" maxlength="30" style="flex:1 1 180px"' + dis + ">" : "") +
     '<button class="btn primary"' + dis + ">Add angler</button></form>";
   if (window.FMM && FMM.isAdmin() && !readOnly) {
     h += '<div class="row"><button class="linkbtn" data-act="import-toggle">' + (ui.importOpen ? "Hide import" : "Import a list of anglers") + "</button></div>";
-    if (ui.importOpen) h += '<div class="import-box"><div class="small muted">One angler per line: name, then email. You can paste from a spreadsheet, or choose a CSV file. Anglers already on the list keep their history and get the new email.</div>' +
-      '<textarea id="import-text" rows="6" placeholder="Dave Smith, dave@example.com&#10;Pete Jones, pete@example.com"></textarea>' +
+    if (ui.importOpen) h += '<div class="import-box"><div class="small muted">One angler per line: name, email, then contact number (email and number are optional). You can paste from a spreadsheet, or choose a CSV file. Anglers already on the list keep their history and get the new details.</div>' +
+      '<textarea id="import-text" rows="6" placeholder="Dave Smith, dave@example.com, 07700 900123&#10;Pete Jones, pete@example.com, 07700 900456"></textarea>' +
       '<div class="row"><button class="btn primary" data-act="import-run">Import</button><label class="btn">Choose CSV file<input type="file" id="import-csv" accept=".csv,.txt,text/csv,text/plain" hidden></label></div></div>';
   }
   if (!list.length) h += '<div class="empty">No anglers yet. Add your club members above.</div>';
@@ -1355,14 +1366,14 @@ function viewResultsBasic() {
 function matchById(id) { return state.matches.find(function (m) { return m.id === id; }); }
 function strip(m) { var o = Object.assign({}, m); delete o.id; return o; }
 
-function addAngler(name, tickInMatch, email) {
+function addAngler(name, tickInMatch, email, phone) {
   name = name.trim(); if (!name) return;
   if (state.anglers.some(function (a) { return a.name.toLowerCase() === name.toLowerCase(); })) { toast(name + " is already on the list"); return; }
   var id = newId("a");
   setDoc("anglers", id, { name: name, active: true, createdAt: new Date().toISOString() }).then(function () {
     var m = currentMatch();
     if (tickInMatch && m && m.status === "setup") updDoc("matches", m.id, { present: (m.present || []).concat(id) });
-    if (email && window.FMM) FMM.setEmail(id, email).catch(function () { toast("Added " + name + ", but the email wasn't saved"); });
+    if ((email || phone) && window.FMM) FMM.saveContact(id, { email: email || "", phone: phone || "" }).catch(function () { toast("Added " + name + ", but the contact details weren't saved"); });
     toast("Added " + name);
   });
 }
@@ -1479,6 +1490,10 @@ document.addEventListener("change", function (ev) {
     if (em && !EMAIL_RX.test(em)) { toast("That doesn't look like an email address"); return; }
     var cur = (window.FMM && FMM.contact(t.dataset.id)) || {};
     if (em !== (cur.email || "") && window.FMM) FMM.setEmail(t.dataset.id, em).then(function () { toast(em ? "Email saved" : "Email removed"); }, function () { toast("Couldn't save the email"); });
+  } else if (act === "angler-phone") {
+    var ph = t.value.trim(), curp = (window.FMM && FMM.contact(t.dataset.id)) || {};
+    if (ph && !isPhone(ph)) { toast("That doesn't look like a phone number"); return; }
+    if (ph !== (curp.phone || "") && window.FMM) FMM.setPhone(t.dataset.id, ph).then(function () { toast(ph ? "Number saved" : "Number removed"); }, function () { toast("Couldn't save the number"); });
   } else if (t.id === "import-csv" && t.files && t.files[0]) {
     var rd = new FileReader(); rd.onload = function () { importAnglers(rd.result); }; rd.readAsText(t.files[0]); t.value = "";
   } else if (act === "rename-angler") {
@@ -1520,8 +1535,10 @@ document.addEventListener("submit", function (ev) {
       status: "setup", createdAt: new Date().toISOString(), present: [], excludedPegs: [], results: [] });
   } else if (f === "quick-angler" || f === "add-angler") {
     var inp = document.getElementById(f), emi = document.getElementById("add-angler-email"), emv = f === "add-angler" && emi ? emi.value.trim().toLowerCase() : "";
+    var phi = document.getElementById("add-angler-phone"), phv = f === "add-angler" && phi ? phi.value.trim() : "";
     if (emv && !EMAIL_RX.test(emv)) { toast("That doesn't look like an email address"); return; }
-    addAngler(inp.value, f === "quick-angler", emv); inp.value = ""; if (emi) emi.value = "";
+    if (phv && !isPhone(phv)) { toast("That doesn't look like a phone number"); return; }
+    addAngler(inp.value, f === "quick-angler", emv, phv); inp.value = ""; if (emi) emi.value = ""; if (phi) phi.value = "";
   } else if (f === "add-water") {
     var wname = document.getElementById("w-name").value.trim(), wmax = parseInt(document.getElementById("w-max").value, 10);
     if (!wname) return;
@@ -1782,15 +1799,18 @@ function randomId(n) {
   crypto.getRandomValues(b); for (var i = 0; i < n; i++) out += abc[b[i] % abc.length];
   return out;
 }
-function setContact(anglerId, email) {
-  email = String(email || "").trim().toLowerCase();
-  var ref = clubRef().collection("contacts").doc(anglerId);
-  if (!email) return ref.delete();
-  var c = contacts[anglerId] || {};
+// An angler's email and phone number (admins only). patch: { email?, phone? }
+function saveContact(anglerId, patch) {
+  var c = contacts[anglerId] || {}, ref = clubRef().collection("contacts").doc(anglerId);
+  var email = patch.email !== undefined ? String(patch.email || "").trim().toLowerCase() : (c.email || "");
+  var phone = patch.phone !== undefined ? String(patch.phone || "").trim().slice(0, 30) : (c.phone || "");
+  if (!email && !phone) return ref.delete();
   var body = { email: email };
-  if (c.invite && c.email === email) { body.invite = c.invite; body.invitedAt = c.invitedAt; } // a changed email needs a new invite
+  if (phone) body.phone = phone;
+  if (email && c.invite && c.email === email) { body.invite = c.invite; body.invitedAt = c.invitedAt; } // a changed email needs a new invite
   return ref.set(body);
 }
+function setContact(anglerId, email) { return saveContact(anglerId, { email: email }); }
 function inviteMail(to, name, link) {
   var cn = (club && club.name) || "our club";
   var subject = "Join " + cn + " on Fishing Match Manager";
@@ -1818,6 +1838,8 @@ window.FMM = {
   contact: function (id) { return contacts[id] || null; },
   joined: function (email) { email = String(email || "").toLowerCase(); return !!email && members.some(function (m) { return m.email === email; }); },
   setEmail: setContact,
+  setPhone: function (id, phone) { return saveContact(id, { phone: phone }); },
+  saveContact: saveContact,
   invite: sendInvite,
   copyInvite: copyInvite
 };

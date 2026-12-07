@@ -195,15 +195,18 @@ function randomId(n) {
   crypto.getRandomValues(b); for (var i = 0; i < n; i++) out += abc[b[i] % abc.length];
   return out;
 }
-function setContact(anglerId, email) {
-  email = String(email || "").trim().toLowerCase();
-  var ref = clubRef().collection("contacts").doc(anglerId);
-  if (!email) return ref.delete();
-  var c = contacts[anglerId] || {};
+// An angler's email and phone number (admins only). patch: { email?, phone? }
+function saveContact(anglerId, patch) {
+  var c = contacts[anglerId] || {}, ref = clubRef().collection("contacts").doc(anglerId);
+  var email = patch.email !== undefined ? String(patch.email || "").trim().toLowerCase() : (c.email || "");
+  var phone = patch.phone !== undefined ? String(patch.phone || "").trim().slice(0, 30) : (c.phone || "");
+  if (!email && !phone) return ref.delete();
   var body = { email: email };
-  if (c.invite && c.email === email) { body.invite = c.invite; body.invitedAt = c.invitedAt; } // a changed email needs a new invite
+  if (phone) body.phone = phone;
+  if (email && c.invite && c.email === email) { body.invite = c.invite; body.invitedAt = c.invitedAt; } // a changed email needs a new invite
   return ref.set(body);
 }
+function setContact(anglerId, email) { return saveContact(anglerId, { email: email }); }
 function inviteMail(to, name, link) {
   var cn = (club && club.name) || "our club";
   var subject = "Join " + cn + " on Fishing Match Manager";
@@ -231,6 +234,8 @@ window.FMM = {
   contact: function (id) { return contacts[id] || null; },
   joined: function (email) { email = String(email || "").toLowerCase(); return !!email && members.some(function (m) { return m.email === email; }); },
   setEmail: setContact,
+  setPhone: function (id, phone) { return saveContact(id, { phone: phone }); },
+  saveContact: saveContact,
   invite: sendInvite,
   copyInvite: copyInvite
 };

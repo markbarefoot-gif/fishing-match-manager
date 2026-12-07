@@ -30,12 +30,13 @@ service cloud.firestore {
       match /waters/{id}  { allow read: if isMember(club); allow write: if isAdmin(club); }
       match /matches/{id} { allow read: if isMember(club); allow write: if isAdmin(club); }
       match /private/{doc} { allow read, write: if isAdmin(club); }
-      // Anglers' email addresses and invite status. Admins only, so members can't see each other's emails.
+      // Anglers' email addresses, phone numbers and invite status. Admins only, so members can't see each other's emails.
       match /contacts/{anglerId} {
         allow read, delete: if isAdmin(club);
         allow create, update: if isAdmin(club)
-          && request.resource.data.keys().hasOnly(['email', 'invite', 'invitedAt'])
-          && request.resource.data.email is string;
+          && request.resource.data.keys().hasOnly(['email', 'phone', 'invite', 'invitedAt'])
+          && request.resource.data.email is string
+          && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 30));
       }
 
       match /members/{uid} {
