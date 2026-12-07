@@ -2310,6 +2310,9 @@ function renderAcct() {
   p += "</section>";
   panel.innerHTML = p;
 }
+// Going to another tab closes the club panel.
+window.addEventListener("hashchange", function () { if (acct.panel) { acct.panel = false; renderAcct(); } });
+document.addEventListener("click", function (ev) { var t = ev.target.closest && ev.target.closest("header.top [data-tab]"); if (t && acct.panel) { acct.panel = false; renderAcct(); } });
 function armPanel(k) { arm(k); renderAcct(); setTimeout(renderAcct, 4100); }
 document.addEventListener("click", function (ev) {
   var b = ev.target.closest && ev.target.closest("[data-acct]"); if (!b) return;
