@@ -1,0 +1,9 @@
+# Dependencies and local caches
+node_modules/
+.firebase/
+*.log
+.DS_Store
+
+# Local-only: code backups and club data exports (anglers' personal details)
+backups/
+migration/

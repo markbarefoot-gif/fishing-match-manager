@@ -1,0 +1,617 @@
+/* ---------- Firebase: clubs, accounts, roles and time-up alerts ---------- */
+var CFG = window.MATCHDAY_CONFIG || {};
+var LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+var fs = null, auth = null, fns = null, me = null, isSuper = false;
+var clubCode = null, club = null, role = null; // role: "super" | "admin" | "user" | null (viewer)
+var members = [], allClubs = [];
+var acct = { panel: false, busy: false };
+var gate = { view: "signin", busy: false, msg: "", err: "" };
+var TOKEN_KEY = "mdm.pushToken", CLUB_KEY = "fmm.club";
+var CODE_RE = /^[A-Z0-9]{3,12}$/;
+readOnly = true; // until sign-in shows a club admin
+
+function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
+function isIos() { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); }
+function standalone() { return (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true; }
+function alertSupport() {
+  if (!CFG.vapidKey && !LOCAL) return "not-set-up";
+  if ("serviceWorker" in navigator && "Notification" in window && "PushManager" in window) return "ok";
+  return isIos() && !standalone() ? "ios-install" : "none";
+}
+function normCode(s) { return String(s || "").trim().toUpperCase().replace(/\s+/g, ""); }
+function joinToken() { var m = location.pathname.match(/^\/join\/([A-Za-z0-9]{20,40})\/?$/); return m ? m[1] : null; }
+function inviteUrl(id) { return location.origin + "/join/" + id; }
+function openClub(code) { lsSet(CLUB_KEY, code); location.href = "/"; }
+function clubRef(code) { return fs.collection("clubs").doc(code || clubCode); }
+function errText(e) {
+  var c = (e && e.code) || "";
+  var map = {
+    "auth/invalid-credential": "That email and password don't match.", "auth/wrong-password": "That email and password don't match.",
+    "auth/invalid-login-credentials": "That email and password don't match.",
+    "auth/user-not-found": "There's no account with that email.", "auth/invalid-email": "Enter a valid email address.",
+    "auth/missing-email": "Enter your email address.", "auth/missing-password": "Enter your password.",
+    "auth/email-already-in-use": "There's already an account with that email. Sign in instead.",
+    "auth/weak-password": "Use a password of at least 6 characters.", "auth/too-many-requests": "Too many tries. Wait a few minutes and try again.",
+    "auth/network-request-failed": "No connection. Check your signal and try again.",
+    "auth/operation-not-allowed": "Email sign-in isn't switched on for this app yet."
+  };
+  return map[c] || (e && e.message ? e.message.replace(/^Firebase:\s*/, "") : String(e));
+}
+
+/* The app writes through this wrapper, scoped to the current club. A write resolves once
+   Firestore has it locally, so the app keeps working with no signal on the bank. */
+function wrapDb(real, code) {
+  function late(p) {
+    p.catch(function (e) {
+      if (e && e.code === "permission-denied") { readOnly = true; render(); renderAcct(); toast("That change wasn't saved. Only club admins can make changes."); }
+    });
+    return Promise.race([p, new Promise(function (r) { setTimeout(r, 800); })]);
+  }
+  return {
+    collection: function (col) {
+      var c = real.collection("clubs").doc(code).collection(col);
+      return {
+        onSnapshot: function (a, b) { return c.onSnapshot({ includeMetadataChanges: true }, a, b); },
+        doc: function (id) {
+          var d = c.doc(id);
+          return {
+            set: function (v) { return late(d.set(v)); },
+            update: function (v) { return late(d.update(v)); },
+            delete: function () { return late(d.delete()); }
+          };
+        }
+      };
+    }
+  };
+}
+
+function boot() {
+  if (!window.firebase) { state.error = "The app couldn't load. Check your connection and reload."; render(); return; }
+  fetch("/__/firebase/init.json").then(function (r) { if (!r.ok) throw new Error("config " + r.status); return r.json(); })
+    .catch(function (e) { if (LOCAL) return { projectId: "demo-matchday", apiKey: "demo-key", authDomain: location.host }; throw e; })
+    .then(function (cfg) {
+      // Sign-in redirects work best when the auth helper is on the same site as the app.
+      if (/\.(web\.app|firebaseapp\.com)$/.test(location.hostname)) cfg.authDomain = location.hostname;
+      if (LOCAL && !cfg.apiKey) cfg.apiKey = "demo-key";
+      firebase.initializeApp(cfg);
+      fs = firebase.firestore();
+      fs.settings({ ignoreUndefinedProperties: true });
+      auth = firebase.auth();
+      fns = firebase.app().functions("europe-west2");
+      if (LOCAL) {
+        fs.useEmulator("127.0.0.1", 8080);
+        auth.useEmulator("http://127.0.0.1:9099", { disableWarnings: true });
+        fns.useEmulator("127.0.0.1", 5001);
+      }
+      return LOCAL ? null : fs.enablePersistence({ synchronizeTabs: true }).catch(function () {});
+    })
+    .then(function () {
+      auth.getRedirectResult().catch(function (e) { toast("Couldn't sign in (" + (e.code || e.message) + ")"); });
+      var first = true;
+      auth.onAuthStateChanged(function (u) {
+        var was = me && me.uid; me = u;
+        if (first) { first = false; resolveClub(); return; }
+        if ((u && u.uid) !== was) resolveClub();
+      });
+      if (firebase.messaging && firebase.messaging.isSupported && firebase.messaging.isSupported()) {
+        try { firebase.messaging().onMessage(function (p) { var n = (p && p.notification) || {}; toast((n.title || "Fishing Match Manager") + (n.body ? ": " + n.body : "")); }); } catch (e) {}
+      }
+    })
+    .catch(function (e) { state.error = "The app couldn't connect (" + (e.message || e) + "). Reload to try again."; render(); });
+}
+
+/* The Super User is the only account the database lets list every club. */
+function checkSuper() {
+  if (!me || !me.emailVerified) return Promise.resolve(false);
+  return fs.collection("clubs").limit(200).get().then(function (snap) {
+    allClubs = snap.docs.map(function (d) { var o = d.data(); o.code = d.id; return o; }).sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
+    return true;
+  }, function () { return false; });
+}
+
+/* Which club to show: your own club. The Super User can open any club. */
+var invite = null, inviteId = null;
+function resolveClub() {
+  var tok = joinToken();
+  if (tok) { resolveInvite(tok); return; }
+  var mine = me ? fs.collection("users").doc(me.uid).get().then(function (s) { return s.exists ? s.data().club : null; }, function () { return null; }) : Promise.resolve(null);
+  Promise.all([mine, checkSuper()]).then(function (r) {
+    var own = r[0]; isSuper = r[1];
+    if (!me) { showGate("signin"); return; }
+    if (isSuper) { showGate("super"); return; }
+    var code = own;
+    if (!code) { showGate("noclub"); return; }
+    if (clubCode && code !== clubCode) { location.href = "/"; return; }
+    return clubRef(code).get().then(function (s) {
+      if (!s.exists) { lsSet(CLUB_KEY, null); gate.err = "That club no longer exists."; showGate(isSuper ? "super" : "noclub"); return; }
+      enterClub(code, s.data());
+    });
+  }).catch(function (e) { gate.err = errText(e); showGate(me ? "noclub" : "signin"); });
+}
+function resolveInvite(tok) {
+  fs.collection("invites").doc(tok).get().then(function (s) {
+    if (!s.exists) { gate.err = "This invite has already been used or was cancelled. Sign in, or ask your club admin for a new invite."; history.replaceState(null, "", "/"); showGate("signin"); return; }
+    invite = s.data(); inviteId = tok;
+    if (me && String(me.email).toLowerCase() === invite.email) { acceptInvite(me, me.displayName); return; }
+    if (me) { gate.err = "This invite is for " + invite.email + ", but you're signed in as " + me.email + "."; }
+    showGate(me ? "wrongacct" : "invite");
+  }, function (e) { gate.err = errText(e); showGate("signin"); });
+}
+function acceptInvite(u, name) {
+  return gateBusy(joinClub(u, invite.club, name, inviteId).then(function () {
+    return fs.collection("invites").doc(inviteId).delete().catch(function () {});
+  }).then(function () { lsSet(CLUB_KEY, invite.club); toast("Welcome to " + invite.clubName + "!"); location.href = "/"; }));
+}
+
+var started = false, memberUnsub = null, membersUnsub = null;
+function enterClub(code, data) {
+  hideGate();
+  clubCode = code; club = data; lsSet(CLUB_KEY, code);
+  applyBrand();
+  if (!started) {
+    started = true;
+    start(wrapDb(fs, code));
+    clubRef(code).onSnapshot(function (s) { if (s.exists) { club = s.data(); applyBrand(); renderAcct(); } });
+  }
+  watchRole();
+  refreshToken();
+}
+
+function watchRole() {
+  if (memberUnsub) { memberUnsub(); memberUnsub = null; }
+  if (membersUnsub) { membersUnsub(); membersUnsub = null; }
+  role = null; members = [];
+  function done() {
+    readOnly = !(role === "super" || (role === "admin" && me && me.emailVerified));
+    if (role === "super" || role === "admin") { watchMembers(); watchContacts(); }
+    render(); renderAcct();
+  }
+  if (!me) { done(); return; }
+  if (isSuper) { role = "super"; done(); return; }
+  memberUnsub = clubRef().collection("members").doc(me.uid).onSnapshot(function (s) {
+    role = s.exists ? s.data().role : null; done();
+  }, function () { role = null; done(); });
+}
+function watchMembers() {
+  if (membersUnsub) return;
+  membersUnsub = clubRef().collection("members").onSnapshot(function (snap) {
+    members = snap.docs.map(function (d) { var o = d.data(); o.uid = d.id; return o; })
+      .sort(function (a, b) { return (a.role !== "admin") - (b.role !== "admin") || String(a.name || a.email).localeCompare(String(b.name || b.email)); });
+    renderAcct();
+  }, function () {});
+}
+
+/* ---------- anglers' emails and invites (admins only) ---------- */
+var contacts = {}, contactsUnsub = null;
+function watchContacts() {
+  if (contactsUnsub) return;
+  contactsUnsub = clubRef().collection("contacts").onSnapshot(function (snap) {
+    contacts = {}; snap.docs.forEach(function (d) { contacts[d.id] = d.data(); }); render();
+  }, function () {});
+}
+function randomId(n) {
+  var abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", out = "", b = new Uint8Array(n);
+  crypto.getRandomValues(b); for (var i = 0; i < n; i++) out += abc[b[i] % abc.length];
+  return out;
+}
+function setContact(anglerId, email) {
+  email = String(email || "").trim().toLowerCase();
+  var ref = clubRef().collection("contacts").doc(anglerId);
+  if (!email) return ref.delete();
+  var c = contacts[anglerId] || {};
+  var body = { email: email };
+  if (c.invite && c.email === email) { body.invite = c.invite; body.invitedAt = c.invitedAt; } // a changed email needs a new invite
+  return ref.set(body);
+}
+function inviteMail(to, name, link) {
+  var cn = (club && club.name) || "our club";
+  var subject = "Join " + cn + " on Fishing Match Manager";
+  var body = "Hi " + (name || "") + ",\n\nYou're invited to join " + cn + " on Fishing Match Manager. You'll be able to see the peg draw, live weigh-in, results and match history.\n\nCreate your account here:\n" + link + "\n\nThe link is just for you (" + to + ").\n\n" + cn;
+  return "mailto:" + encodeURIComponent(to) + "?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
+}
+function sendInvite(anglerId, name) {
+  var c = contacts[anglerId];
+  if (!c || !c.email) { toast("Add an email address first"); return; }
+  var id = randomId(24), now = new Date().toISOString();
+  var old = c.invite;
+  // Open the email straight away, while the tap still counts as the user's action.
+  location.href = inviteMail(c.email, name, inviteUrl(id));
+  fs.collection("invites").doc(id).set({ club: clubCode, clubName: (club && club.name) || "", email: c.email, createdAt: now, invitedBy: me ? me.uid : "" })
+    .then(function () { return clubRef().collection("contacts").doc(anglerId).set({ email: c.email, invite: id, invitedAt: now }); })
+    .then(function () { if (old) fs.collection("invites").doc(old).delete().catch(function () {}); })
+    .catch(function (e) { toast("Couldn't create the invite (" + (e.code || e.message) + ")"); });
+}
+function copyInvite(anglerId) {
+  var c = contacts[anglerId];
+  if (c && c.invite) copyText(inviteUrl(c.invite), "Invite link copied. It only works for " + c.email + ".");
+}
+window.FMM = {
+  isAdmin: function () { return role === "admin" || role === "super"; },
+  contact: function (id) { return contacts[id] || null; },
+  joined: function (email) { email = String(email || "").toLowerCase(); return !!email && members.some(function (m) { return m.email === email; }); },
+  setEmail: setContact,
+  invite: sendInvite,
+  copyInvite: copyInvite
+};
+
+function applyBrand() {
+  var name = (club && club.name) || "";
+  window.APP_BRAND = { clubName: name, clubCode: clubCode };
+  document.title = name ? name + " · Fishing Match Manager" : "Fishing Match Manager";
+}
+
+/* ---------- sign-in, sign-up and join ---------- */
+function googleSignIn() {
+  var p = new firebase.auth.GoogleAuthProvider();
+  p.setCustomParameters({ prompt: "select_account" });
+  var redirect = standalone() || /Android|iPhone|iPad|iPod/.test(navigator.userAgent);
+  (redirect ? auth.signInWithRedirect(p) : auth.signInWithPopup(p)).catch(function (e) {
+    if (e && e.code === "auth/popup-closed-by-user") return;
+    gate.err = errText(e); renderGate();
+  });
+}
+function val(id) { var el = document.getElementById(id); return el ? el.value.trim() : ""; }
+function gateBusy(p) {
+  gate.busy = true; gate.err = ""; renderGate();
+  return p.catch(function (e) { gate.err = errText(e); }).then(function () { gate.busy = false; if (gateShown()) renderGate(); });
+}
+function joinClub(u, code, name, inv) {
+  var mref = fs.collection("clubs").doc(code).collection("members").doc(u.uid);
+  return mref.get().then(function (s) { return s.exists; }, function () { return false; }).then(function (exists) {
+    if (exists) return;
+    return mref.set({ role: "user", email: String(u.email).toLowerCase(), name: name || u.displayName || "", joinedAt: new Date().toISOString(), invite: inv });
+  }).then(function () {
+    return fs.collection("users").doc(u.uid).set({ club: code, email: u.email, name: name || u.displayName || "" });
+  });
+}
+function doSignUp() {
+  var name = val("g-name"), pw = (document.getElementById("g-pw") || {}).value || "";
+  if (!name) { gate.err = "Enter your name."; renderGate(); return; }
+  gateBusy(auth.createUserWithEmailAndPassword(invite.email, pw).then(function (cred) {
+    var u = cred.user;
+    return u.updateProfile({ displayName: name }).then(function () {
+      u.sendEmailVerification().catch(function () {});
+      return acceptInvite(u, name);
+    });
+  }));
+}
+function doSignIn() {
+  var email = val("g-email"), pw = (document.getElementById("g-pw") || {}).value || "";
+  gateBusy(auth.signInWithEmailAndPassword(email, pw).then(function () {}));
+}
+function doForgot() {
+  var email = val("g-email");
+  gateBusy(auth.sendPasswordResetEmail(email).then(function () { gate.msg = "If there's an account for " + email + ", we've emailed it a link to set a new password."; gate.view = "signin"; }));
+}
+
+/* ---------- the sign-in screen ---------- */
+function gateShown() { return document.body.classList.contains("gated"); }
+function showGate(view) { gate.view = view || gate.view; document.body.classList.add("gated"); renderGate(); }
+function hideGate() { document.body.classList.remove("gated"); var g = document.getElementById("gate"); if (g) g.innerHTML = ""; }
+function renderGate() {
+  var g = document.getElementById("gate"); if (!g) return;
+  var v = gate.view, dis = gate.busy ? " disabled" : "", h = "";
+  h += '<div class="gate-card' + (v === "super" ? " wide" : "") + '"><div class="gate-brand"><img src="/icons/icon-192.png" alt="" width="40" height="40"><h1>Fishing Match Manager</h1></div>';
+  if (gate.msg) h += '<div class="banner">' + esc(gate.msg) + "</div>";
+  if (gate.err) h += '<div class="banner warn" role="alert">' + esc(gate.err) + "</div>";
+  var emailF = '<div class="field"><label for="g-email">Email</label><input type="email" id="g-email" autocomplete="email" required' + dis + "></div>";
+  var pwF = function (auto) { return '<div class="field"><label for="g-pw">Password</label><input type="password" id="g-pw" autocomplete="' + auto + '" minlength="6" required' + dis + "></div>"; };
+  if (v === "signin") {
+    h += '<form data-gate="signin" class="gate-form">' + emailF + pwF("current-password") +
+      '<button class="btn primary big"' + dis + ">" + (gate.busy ? "Signing in…" : "Sign in") + "</button></form>" +
+      '<div class="gate-links"><button class="linkbtn" data-gate-go="forgot">Forgot password?</button></div>' +
+      '<p class="small muted">New to your club\'s app? Ask your club admin to email you an invite.</p>';
+  } else if (v === "invite") {
+    h += "<p>You've been invited to join <b>" + esc(invite.clubName) + "</b>.</p>" +
+      '<form data-gate="signup" class="gate-form"><div class="field"><label for="g-name">Your name</label><input type="text" id="g-name" autocomplete="name" required' + dis + "></div>" +
+      '<div class="field"><label for="g-email">Email</label><input type="email" id="g-email" value="' + esc(invite.email) + '" readonly></div>' + pwF("new-password") +
+      '<button class="btn primary big"' + dis + ">" + (gate.busy ? "Creating…" : "Create account") + "</button></form>" +
+      '<div class="gate-links"><button class="linkbtn" data-gate-go="signin">I already have an account</button></div>';
+  } else if (v === "forgot") {
+    h += '<p class="muted">Enter your email and we\'ll send a link to set a new password.</p><form data-gate="forgot" class="gate-form">' + emailF +
+      '<button class="btn primary big"' + dis + '>Send link</button></form><div class="gate-links"><button class="linkbtn" data-gate-go="signin">Back to sign in</button></div>';
+  } else if (v === "noclub" || v === "wrongacct") {
+    if (v === "noclub" && me && !me.emailVerified) h += "<p>You're signed in as <b>" + esc(me.email) + "</b>. Please confirm your email address first: we'll email you a link. Open it, then come back and tap <b>I've confirmed it</b>.</p>" +
+      '<div class="gate-alt"><button class="btn primary" data-gate-act="verify"' + dis + '>Send confirmation email</button><button class="btn" data-gate-act="reload">I\'ve confirmed it</button></div>' +
+      '<div class="gate-links"><button class="linkbtn" data-gate-act="sign-out">Sign out</button></div>';
+    else if (v === "noclub") h += "<p>You're signed in as <b>" + esc(me && me.email) + "</b>, but this account isn't in a club yet. Ask your club admin to email you an invite, then open the link in it.</p>";
+    if (!(v === "noclub" && me && !me.emailVerified)) h += '<div class="gate-links"><button class="linkbtn" data-gate-act="sign-out">Sign out</button></div>';
+  } else if (v === "super") {
+    h += superConsole();
+  }
+  h += "</div>";
+  g.innerHTML = h;
+}
+document.addEventListener("submit", function (ev) {
+  var f = ev.target.closest && ev.target.closest("[data-gate]"); if (!f) return;
+  ev.preventDefault();
+  var k = f.getAttribute("data-gate");
+  if (k === "signin") doSignIn(); else if (k === "signup") doSignUp(); else if (k === "forgot") doForgot();
+});
+document.addEventListener("click", function (ev) {
+  var go = ev.target.closest && ev.target.closest("[data-gate-go]");
+  if (go) { ev.preventDefault(); gate.view = go.getAttribute("data-gate-go"); gate.err = ""; gate.msg = ""; renderGate(); return; }
+  var a = ev.target.closest && ev.target.closest("[data-gate-act]"); if (!a) return;
+  ev.preventDefault();
+  var k = a.getAttribute("data-gate-act");
+  if (k === "google") googleSignIn();
+  else if (k === "verify" && me) gateBusy(me.sendEmailVerification().then(function () { gate.msg = "Sent to " + me.email + ". Open the link in it, then tap I've confirmed it."; }));
+  else if (k === "reload" && me) me.reload().then(function () { return me.getIdToken(true); }).then(function () { location.reload(); });
+  else if (k === "sign-out") { lsSet(CLUB_KEY, null); auth.signOut().then(function () { location.href = "/"; }); }
+});
+
+/* ---------- Super User console: clubs and their admins (not the club screens) ---------- */
+var sup = { open: null, adding: false, busy: false, link: null, details: {}, admins: {}, hasLegacy: null };
+function loadClubs() {
+  return fs.collection("clubs").limit(500).get().then(function (snap) {
+    allClubs = snap.docs.map(function (d) { var o = d.data(); o.code = d.id; return o; }).sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
+  });
+}
+var adminsUnsub = null;
+function openSupClub(code) {
+  sup.open = sup.open === code ? null : code; sup.link = null;
+  if (adminsUnsub) { adminsUnsub(); adminsUnsub = null; }
+  if (sup.open) {
+    clubRef(code).collection("private").doc("details").get().then(function (d) { sup.details[code] = d.exists ? d.data() : {}; renderGate(); }, function () {});
+    adminsUnsub = clubRef(code).collection("members").where("role", "==", "admin").onSnapshot(function (snap) {
+      sup.admins[code] = snap.docs.map(function (d) { var o = d.data(); o.uid = d.id; return o; }).sort(function (a, b) { return String(a.name || a.email).localeCompare(String(b.name || b.email)); });
+      renderGate();
+    }, function () {});
+    if (sup.hasLegacy === null) fs.collection("matches").limit(1).get().then(function (q) { sup.hasLegacy = !q.empty; renderGate(); }, function () { sup.hasLegacy = false; });
+  }
+  renderGate();
+}
+function setupMail(n) {
+  var body = "Hi " + n.name + ",\n\nYou're an admin for " + n.club + " on Fishing Match Manager.\n\nSet your password here:\n" + n.link +
+    "\n\nThen sign in at " + location.origin + "/ with " + n.email + ". From the Anglers tab you can add your anglers and invite them.\n";
+  return "mailto:" + encodeURIComponent(n.email) + "?subject=" + encodeURIComponent("Your " + n.club + " admin account") + "&body=" + encodeURIComponent(body);
+}
+function linkBox(n) {
+  return '<div class="sup-link"><p><b>Send ' + esc(n.name) + " their link to set a password.</b> It works once and expires after about an hour, so send it now.</p>" +
+    '<div class="row"><a class="btn primary" href="' + esc(setupMail(n)) + '">Email it to ' + esc(n.name) + "</a>" +
+    '<button class="btn" type="button" data-sup="copy-link">Copy link</button><button class="linkbtn" type="button" data-sup="done-link">Done</button></div></div>';
+}
+function superConsole() {
+  var dis = sup.busy ? " disabled" : "", h = "";
+  h += '<div class="station-head"><h2>Clubs</h2><span class="aside">' + allClubs.length + " club" + (allClubs.length === 1 ? "" : "s") + " · Super User</span></div>";
+  if (sup.link && sup.link.isNewClub) h += linkBox(sup.link);
+  if (sup.adding) {
+    h += '<form data-sup-form="add-club" class="gate-form sup-box"><div class="station-head"><h3>Add New Club</h3></div>' +
+      '<div class="field"><label for="nc-name">Club name</label><input type="text" id="nc-name" required maxlength="80"' + dis + "></div>" +
+      '<div class="field"><label for="nc-addr">Address</label><textarea id="nc-addr" rows="3" maxlength="300"' + dis + "></textarea></div>" +
+      '<div class="field"><label for="nc-cname">Main contact</label><input type="text" id="nc-cname" required maxlength="80" autocomplete="off"' + dis + "></div>" +
+      '<div class="field"><label for="nc-cemail">Main contact\'s email</label><input type="email" id="nc-cemail" required autocomplete="off"' + dis + "></div>" +
+      '<p class="small muted">The main contact becomes the club\'s first admin. You\'ll get a link to send them to set their password.</p>' +
+      '<div class="row"><button class="btn primary"' + dis + ">" + (sup.busy ? "Adding…" : "Add club") + '</button><button class="btn" type="button" data-sup="cancel-add">Cancel</button></div></form>';
+  } else h += '<div class="row"><button class="btn primary" type="button" data-sup="start-add">Add New Club</button></div>';
+  if (!allClubs.length) h += '<p class="muted">No clubs yet.</p>';
+  h += '<div class="sup-list">' + allClubs.map(function (c) {
+    var open = sup.open === c.code, out = '<div class="sup-club' + (open ? " open" : "") + '"><button class="sup-head" type="button" data-sup="toggle" data-code="' + esc(c.code) + '" aria-expanded="' + open + '"><b>' + esc(c.name) + '</b><span class="muted small">' + esc(c.code) +
+      (c.createdAt && c.createdAt.toDate ? " · added " + esc(c.createdAt.toDate().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })) : "") + "</span></button>";
+    if (open) {
+      var d = sup.details[c.code] || {}, admins = sup.admins[c.code];
+      out += '<div class="sup-body">';
+      out += '<form data-sup-form="details" class="gate-form"><h3>Club details</h3>' +
+        '<div class="field"><label for="ed-name">Club name</label><input type="text" id="ed-name" maxlength="80" value="' + esc(c.name) + '"' + dis + "></div>" +
+        '<div class="field"><label for="ed-addr">Address</label><textarea id="ed-addr" rows="3" maxlength="300"' + dis + ">" + esc(d.address || "") + "</textarea></div>" +
+        '<div class="field"><label for="ed-cname">Main contact</label><input type="text" id="ed-cname" maxlength="80" value="' + esc(d.contactName || "") + '"' + dis + "></div>" +
+        '<div class="field"><label for="ed-cemail">Main contact\'s email</label><input type="email" id="ed-cemail" value="' + esc(d.contactEmail || "") + '"' + dis + "></div>" +
+        '<div class="row"><button class="btn"' + dis + ">Save details</button></div></form>";
+      out += "<h3>Admins</h3>";
+      if (sup.link && !sup.link.isNewClub && sup.link.code === c.code) out += linkBox(sup.link);
+      if (!admins) out += '<p class="muted small">Loading…</p>';
+      else if (!admins.length) out += '<p class="muted">No admins. Add one below.</p>';
+      else out += '<ul class="org-list">' + admins.map(function (a) {
+        var k = "unadmin-" + a.uid;
+        return "<li><span>" + esc(a.name || a.email) + ' <span class="muted small">' + esc(a.email) + "</span></span>" +
+          '<button class="btn sm danger' + (armed(k) ? " confirm" : "") + '" type="button" data-sup="unadmin" data-uid="' + esc(a.uid) + '"' + dis + ">" + (armed(k) ? "Tap again" : "Remove as admin") + "</button></li>";
+      }).join("") + "</ul>";
+      out += '<form data-sup-form="add-admin" class="row sup-add"><input type="text" id="aa-name" placeholder="Name" aria-label="New admin\'s name" maxlength="80" required' + dis + '>' +
+        '<input type="email" id="aa-email" placeholder="Email" aria-label="New admin\'s email" required autocomplete="off"' + dis + '><button class="btn"' + dis + ">" + (sup.busy ? "Adding…" : "Add admin") + "</button></form>";
+      out += '<p class="small muted">Removing an admin keeps them in the club as an ordinary member.</p>';
+      if (sup.hasLegacy) out += '<h3>Original data</h3><p class="small">Copy the anglers, waters and matches from before clubs existed into ' + esc(c.name) + '. Records with the same id are overwritten; the originals stay as they are.</p>' +
+        '<div class="row"><button class="btn' + (armed("legacy-" + c.code) ? " confirm" : "") + '" type="button" data-sup="legacy" data-code="' + esc(c.code) + '"' + dis + ">" + (armed("legacy-" + c.code) ? "Tap again to copy" : "Copy original data into this club") + "</button></div>";
+      out += "</div>";
+    }
+    return out + "</div>";
+  }).join("") + "</div>";
+  h += '<div class="gate-links"><span class="small muted">' + esc(me && me.email) + '</span><button class="linkbtn" data-gate-act="sign-out">Sign out</button></div>';
+  return h;
+}
+function supCall(fn, data) { sup.busy = true; renderGate(); return fns.httpsCallable(fn)(data).then(function (r) { return r.data || {}; }).finally(function () { sup.busy = false; renderGate(); }); }
+function addClub() {
+  var data = { name: val("nc-name"), address: val("nc-addr"), contactName: val("nc-cname"), contactEmail: val("nc-cemail").toLowerCase() };
+  supCall("createClub", data).then(function (r) {
+    sup.adding = false;
+    if (r.setupLink) sup.link = { isNewClub: true, code: r.code, club: data.name, name: data.contactName, email: data.contactEmail, link: r.setupLink };
+    else toast(data.name + " added. " + data.contactName + " already has an account, so they can sign in now.");
+    return loadClubs().then(function () { renderGate(); });
+  }).catch(function (e) { toast("Couldn't add the club: " + errText(e)); });
+}
+function addAdmin(code) {
+  var c = allClubs.find(function (x) { return x.code === code; }) || {};
+  var data = { code: code, name: val("aa-name"), email: val("aa-email").toLowerCase() };
+  supCall("addClubAdmin", data).then(function (r) {
+    if (r.setupLink) sup.link = { code: code, club: c.name, name: data.name, email: data.email, link: r.setupLink };
+    else toast(data.name + " is now an admin and can sign in with their existing password.");
+    renderGate();
+  }).catch(function (e) { toast("Couldn't add the admin: " + errText(e)); });
+}
+function saveDetails(code) {
+  var name = val("ed-name");
+  if (!name) { toast("Enter the club's name"); return; }
+  var det = { address: val("ed-addr"), contactName: val("ed-cname"), contactEmail: val("ed-cemail").toLowerCase() };
+  sup.busy = true; renderGate();
+  Promise.all([clubRef(code).update({ name: name }), clubRef(code).collection("private").doc("details").set(det)])
+    .then(function () { sup.details[code] = det; return loadClubs(); }).then(function () { toast("Saved"); }, function (e) { toast("Couldn't save (" + (e.code || e.message) + ")"); })
+    .then(function () { sup.busy = false; renderGate(); });
+}
+var LEGACY = ["anglers", "waters", "matches"];
+function copyLegacy(code) {
+  var got = {}, c = allClubs.find(function (x) { return x.code === code; }) || {};
+  sup.busy = true; renderGate();
+  Promise.all(LEGACY.map(function (col) { return fs.collection(col).get().then(function (s) { got[col] = s.docs; }); })).then(function () {
+    var writes = [];
+    LEGACY.forEach(function (col) { got[col].forEach(function (d) { writes.push([col, d.id, d.data()]); }); });
+    if (!writes.length) { toast("There's no original data to copy."); return; }
+    var chunks = []; for (var i = 0; i < writes.length; i += 400) chunks.push(writes.slice(i, i + 400));
+    return Promise.all(chunks.map(function (ch) { var b = fs.batch(); ch.forEach(function (w) { b.set(clubRef(code).collection(w[0]).doc(w[1]), w[2]); }); return b.commit(); }))
+      .then(function () { toast("Copied " + got.anglers.length + " anglers, " + got.waters.length + " waters and " + got.matches.length + " matches into " + c.name + ". The originals are untouched."); });
+  }).catch(function (e) { toast("Copy failed (" + (e.code || e.message) + ")"); }).then(function () { sup.busy = false; renderGate(); });
+}
+function armSup(k) { arm(k); renderGate(); setTimeout(renderGate, 4100); }
+document.addEventListener("click", function (ev) {
+  var b = ev.target.closest && ev.target.closest("[data-sup]"); if (!b) return;
+  ev.preventDefault();
+  var code = b.getAttribute("data-code"), uid = b.getAttribute("data-uid");
+  switch (b.getAttribute("data-sup")) {
+    case "start-add": sup.adding = true; sup.link = null; renderGate(); break;
+    case "cancel-add": sup.adding = false; renderGate(); break;
+    case "toggle": openSupClub(code); break;
+    case "copy-link": if (sup.link) copyText(sup.link.link, "Link copied"); break;
+    case "done-link": sup.link = null; renderGate(); break;
+    case "unadmin":
+      if (!armed("unadmin-" + uid)) return armSup("unadmin-" + uid); ui.armed = null;
+      clubRef(sup.open).collection("members").doc(uid).update({ role: "user" }).then(function () { toast("Removed as admin. They're still a member."); }, function (e) { toast("Couldn't change it (" + e.code + ")"); });
+      break;
+    case "legacy": if (!armed("legacy-" + code)) return armSup("legacy-" + code); ui.armed = null; copyLegacy(code); break;
+  }
+});
+document.addEventListener("submit", function (ev) {
+  var f = ev.target.closest && ev.target.closest("[data-sup-form]"); if (!f) return;
+  ev.preventDefault();
+  var k = f.getAttribute("data-sup-form");
+  if (k === "add-club") addClub(); else if (k === "add-admin") addAdmin(sup.open); else if (k === "details") saveDetails(sup.open);
+});
+
+/* ---------- club admins: members ---------- */
+function setRole(uid, r) { clubRef().collection("members").doc(uid).update({ role: r }).catch(function (e) { toast("Couldn't change it (" + e.code + ")"); }); }
+function removeMember(uid) { clubRef().collection("members").doc(uid).delete().catch(function (e) { toast("Couldn't remove (" + e.code + ")"); }); }
+
+/* ---------- time-up alerts (web push) ---------- */
+function swReg() { return navigator.serviceWorker.register("/firebase-messaging-sw.js"); }
+function saveToken(tok) {
+  var old = lsGet(TOKEN_KEY);
+  var plat = isIos() ? "ios" : /Android/.test(navigator.userAgent) ? "android" : "other";
+  var p = fs.collection("pushTokens").doc(tok).set({ token: tok, createdAt: new Date().toISOString(), platform: plat, club: clubCode });
+  if (old && old !== tok) fs.collection("pushTokens").doc(old).delete().catch(function () {});
+  lsSet(TOKEN_KEY, tok);
+  return p;
+}
+function enableAlerts() {
+  var sup = alertSupport();
+  if (sup !== "ok") { acct.panel = true; renderAcct(); return; }
+  acct.busy = true; renderAcct();
+  Notification.requestPermission().then(function (perm) {
+    if (perm !== "granted") throw new Error("blocked");
+    return swReg();
+  }).then(function (reg) {
+    return firebase.messaging().getToken({ vapidKey: CFG.vapidKey, serviceWorkerRegistration: reg });
+  }).then(function (tok) {
+    if (!tok) throw new Error("no token");
+    saveToken(tok).catch(function () {});
+    toast("Alerts on. This phone will be told at all out.");
+  }).catch(function (e) {
+    if (e && e.message === "blocked") toast("Notifications are blocked for Fishing Match Manager. Allow them in your phone's settings, then try again.");
+    else toast("Couldn't turn on alerts (" + (e.code || e.message || e) + ")");
+  }).then(function () { acct.busy = false; renderAcct(); });
+}
+function disableAlerts() {
+  var tok = lsGet(TOKEN_KEY);
+  lsSet(TOKEN_KEY, null);
+  if (tok) fs.collection("pushTokens").doc(tok).delete().catch(function () {});
+  try { firebase.messaging().deleteToken().catch(function () {}); } catch (e) {}
+  toast("Alerts off for this phone"); renderAcct();
+}
+function refreshToken() {
+  if (!clubCode || !lsGet(TOKEN_KEY) || alertSupport() !== "ok" || Notification.permission !== "granted") return;
+  swReg().then(function (reg) { return firebase.messaging().getToken({ vapidKey: CFG.vapidKey, serviceWorkerRegistration: reg }); })
+    .then(function (tok) { if (tok) saveToken(tok).catch(function () {}); }).catch(function () {});
+}
+function alertsOn() { return !!lsGet(TOKEN_KEY) && "Notification" in window && Notification.permission === "granted"; }
+
+/* ---------- backup and import (this club only) ---------- */
+var COLS = ["anglers", "waters", "matches"];
+function downloadBackup() {
+  var out = { club: clubCode };
+  COLS.forEach(function (c) { out[c] = {}; state[c].forEach(function (d) { var o = Object.assign({}, d); delete o.id; out[c][d.id] = o; }); });
+  var blob = new Blob([JSON.stringify(out, null, 1)], { type: "application/json" });
+  var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "fishing-match-manager-" + clubCode.toLowerCase() + "-backup-" + today() + ".json";
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+}
+function importFile(file) {
+  var rd = new FileReader();
+  rd.onload = function () {
+    var data; try { data = JSON.parse(rd.result); } catch (e) { toast("That file isn't a Fishing Match Manager backup"); return; }
+    var writes = [];
+    COLS.forEach(function (c) { var g = data[c] || {}; Object.keys(g).forEach(function (id) { if (/^[A-Za-z0-9_-]{1,100}$/.test(id) && g[id] && typeof g[id] === "object") writes.push([c, id, g[id]]); }); });
+    if (!writes.length) { toast("Nothing to import in that file"); return; }
+    var chunks = []; for (var i = 0; i < writes.length; i += 400) chunks.push(writes.slice(i, i + 400));
+    Promise.all(chunks.map(function (ch) { var b = fs.batch(); ch.forEach(function (w) { b.set(clubRef().collection(w[0]).doc(w[1]), w[2]); }); return b.commit(); }))
+      .then(function () { var n = {}; writes.forEach(function (w) { n[w[0]] = (n[w[0]] || 0) + 1; }); toast("Imported " + (n.anglers || 0) + " anglers, " + (n.waters || 0) + " waters, " + (n.matches || 0) + " matches"); },
+            function (e) { toast("Import failed (" + (e.code || e.message) + ")"); });
+  };
+  rd.readAsText(file);
+}
+
+/* ---------- account bar and club panel ---------- */
+var ROLE_NAME = { super: "Super User", admin: "Admin", user: "Member" };
+function renderAcct() {
+  var bar = document.getElementById("acct"), panel = document.getElementById("acct-panel");
+  if (!bar || !panel || !clubCode) return;
+  var sup = alertSupport(), on = alertsOn(), admin = role === "admin" || role === "super", h = "";
+  h += '<span class="who"><b>' + esc((club && club.name) || clubCode) + "</b>" + (me ? " · " + esc(me.displayName || me.email) + " · " + (ROLE_NAME[role] || "Viewer") : " · results") + "</span>";
+  if (on) h += '<button class="btn sm on" type="button" data-acct="alerts-off">Alerts on</button>';
+  else h += '<button class="btn sm" type="button" data-acct="alerts-on"' + (acct.busy ? " disabled" : "") + ">" + (acct.busy ? "Turning on…" : "Get time-up alerts") + "</button>";
+  h += '<button class="btn sm' + (acct.panel ? " on" : "") + '" type="button" data-acct="panel" aria-expanded="' + acct.panel + '">' + (role === "super" ? "Clubs" : admin ? "Club" : "Help") + "</button>";
+  h += me ? '<button class="btn sm" type="button" data-acct="sign-out">Sign out</button>' : '<button class="btn sm primary" type="button" data-acct="sign-in">Sign in</button>';
+  bar.innerHTML = h;
+
+  panel.hidden = !acct.panel;
+  if (!acct.panel) { panel.innerHTML = ""; return; }
+  var p = "";
+  if (me && !me.emailVerified && role === "admin") p += '<div class="banner warn">Confirm your email address to make changes. <button class="linkbtn" type="button" data-acct="verify">Send the email again</button></div>';
+  if (admin) {
+    p += '<section class="station"><div class="station-head"><h3>' + esc((club && club.name) || "") + '</h3><span class="aside">Club code <b>' + esc(clubCode) + "</b></span></div>" +
+      '<p>Invite anglers from the <a href="#anglers">Anglers</a> tab: add their email, then tap <b>Invite</b>. Only members can see the club\'s results.</p></section>';
+    p += '<section class="station"><div class="station-head"><h3>Members</h3><span class="aside">Admins can change anglers, waters and matches</span></div><ul class="org-list">' +
+      (members.length ? members.map(function (m) {
+        var self = me && m.uid === me.uid;
+        return "<li><span>" + esc(m.name || m.email) + ' <span class="muted small">' + esc(m.email) + "</span> · " + (m.role === "admin" ? "<b>Admin</b>" : "Member") + '</span><span class="row">' +
+          (self ? "" : '<button class="btn sm" type="button" data-acct="role" data-uid="' + esc(m.uid) + '" data-role="' + (m.role === "admin" ? "user" : "admin") + '">' + (m.role === "admin" ? "Make member" : "Make admin") + "</button>" +
+            '<button class="btn sm danger' + (armed("rm-" + m.uid) ? " confirm" : "") + '" type="button" data-acct="rm" data-uid="' + esc(m.uid) + '">' + (armed("rm-" + m.uid) ? "Tap again" : "Remove") + "</button>") + "</span></li>";
+      }).join("") : '<li class="muted">No members yet.</li>') + "</ul></section>";
+    p += '<section class="station"><div class="station-head"><h3>Backup</h3></div><div class="row"><button class="btn" type="button" data-acct="backup">Download backup</button>' +
+      '<label class="btn">Import backup<input type="file" accept="application/json,.json" id="import-file" hidden></label></div>' +
+      '<p class="muted">Import adds or replaces anglers, waters and matches with the same ids in this club. Nothing else is deleted.</p></section>';
+  }
+  p += '<section class="station"><div class="station-head"><h3>Time-up alerts</h3></div>';
+  if (sup === "ios-install") p += "<p>On iPhone, alerts only work from the Home Screen app (iOS 16.4 or later). Tap the Share button, choose <b>Add to Home Screen</b>, open Match Manager from your Home Screen, then tap <b>Get time-up alerts</b>.</p>";
+  else if (sup === "not-set-up") p += "<p>Alerts aren't set up on this site yet.</p>";
+  else if (sup === "none") p += "<p>This browser can't receive alerts. Try Chrome on Android, or the Home Screen app on iPhone.</p>";
+  else p += "<p>" + (on ? "This phone will get a notification at all out, even when locked." : "Tap <b>Get time-up alerts</b> and allow notifications. This phone will then be told at all out, even when locked.") +
+    " Silent mode or a Focus can still mute it, so set a phone alarm as well.</p>";
+  p += "</section>";
+  panel.innerHTML = p;
+}
+function armPanel(k) { arm(k); renderAcct(); setTimeout(renderAcct, 4100); }
+document.addEventListener("click", function (ev) {
+  var b = ev.target.closest && ev.target.closest("[data-acct]"); if (!b) return;
+  var uid = b.getAttribute("data-uid");
+  switch (b.getAttribute("data-acct")) {
+    case "sign-in": gate.view = "signin"; gate.err = ""; showGate(); break;
+    case "sign-out": auth.signOut().then(function () { location.href = "/"; }); break;
+    case "alerts-on": enableAlerts(); break;
+    case "alerts-off": disableAlerts(); break;
+    case "panel": acct.panel = !acct.panel; renderAcct(); break;
+    case "verify": if (me) me.sendEmailVerification().then(function () { toast("Sent. Open the link, then reload this page."); }, function (e) { toast(errText(e)); }); break;
+    case "role": setRole(uid, b.getAttribute("data-role")); break;
+    case "rm": if (!armed("rm-" + uid)) return armPanel("rm-" + uid); ui.armed = null; removeMember(uid); break;
+    case "backup": downloadBackup(); break;
+  }
+});
+document.addEventListener("change", function (ev) {
+  if (ev.target && ev.target.id === "import-file" && ev.target.files[0]) { importFile(ev.target.files[0]); ev.target.value = ""; }
+});
+boot();

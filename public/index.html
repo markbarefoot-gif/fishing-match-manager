@@ -1,0 +1,2189 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fishing Match Manager</title>
+<meta name="description" content="Fishing club match day: anglers, peg draw, weigh-in and results.">
+<meta name="theme-color" content="#1f6b4a">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Match Manager">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: one column of stacked "stations" (who's fishing, draw, weigh-in, results) under a sticky tab bar, like a match secretary's clipboard. */
+:root {
+  --bg: #eef2ee;
+  --surface: #ffffff;
+  --surface-2: #e3eae4;
+  --fg: #16231c;
+  --muted: #5a6b61;
+  --line: #cdd8d0;
+  --accent: #1f6b4a;
+  --accent-fg: #ffffff;
+  --peg: #f2c230;
+  --peg-fg: #1c1a10;
+  --good: #1f7a45;
+  --warn: #a5610b;
+  --bad: #b3332b;
+  --gold: #c99a16; --silver: #8a979e; --bronze: #a8693a;
+  --font-display: "Barlow Condensed", "Arial Narrow", "Roboto Condensed", sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --radius: 10px;
+  --card: var(--bg);
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f1713; --surface: #17221c; --surface-2: #1f2c25; --fg: #e4ece6; --muted: #98aa9f; --line: #2c3c33;
+  --accent: #4fb585; --accent-fg: #0b1510; --peg: #e9bb2c; --peg-fg: #1c1a10;
+  --good: #5cc98a; --warn: #e0a24a; --bad: #ef7a70; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f1713; --surface: #17221c; --surface-2: #1f2c25; --fg: #e4ece6; --muted: #98aa9f; --line: #2c3c33;
+  --accent: #4fb585; --accent-fg: #0b1510; --peg: #e9bb2c; --peg-fg: #1c1a10;
+  --good: #5cc98a; --warn: #e0a24a; --bad: #ef7a70; color-scheme: dark }
+
+body { background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.45; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+h1, h2, h3 { font-family: var(--font-display); font-weight: 700; letter-spacing: .01em; margin: 0; text-wrap: balance; }
+h2 { font-size: 1.5rem; }
+h3 { font-size: 1.2rem; }
+button, input, select { font: inherit; color: inherit; }
+.wrap { max-width: 860px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--accent); }
+header.top { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--accent); color: var(--accent-fg); }
+header.top .wrap { display: flex; align-items: center; gap: 16px; padding-block: 10px; flex-wrap: wrap; }
+header.top h1 { font-size: 1.6rem; margin-right: auto; }
+nav.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+nav.tabs a { color: inherit; text-decoration: none; padding: 6px 12px; border-radius: 999px; font-weight: 600; font-size: .92rem; opacity: .85; }
+nav.tabs a[aria-current="page"] { background: var(--accent-fg); color: var(--accent); opacity: 1; }
+nav.tabs a:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid var(--peg); outline-offset: 2px; }
+
+main { padding-block: 20px 60px; display: grid; gap: 18px; }
+.banner { padding: 10px 14px; border-radius: var(--radius); background: var(--surface-2); color: var(--muted); font-size: .9rem; }
+.banner.warn { color: var(--warn); border: 1px solid currentColor; background: transparent; }
+
+.station { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 12px; min-width: 0; }
+.station.locked { opacity: .55; }
+.station-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.station-head .step { font-family: var(--font-display); font-size: .85rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.station-head .aside { margin-left: auto; color: var(--muted); font-size: .9rem; }
+.muted { color: var(--muted); }
+.small { font-size: .86rem; }
+
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.field { display: grid; gap: 4px; min-width: 0; }
+.field label { font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+input[type="text"], input[type="date"], input[type="number"], input[type="search"], input[type="email"], input[type="password"], textarea, select {
+  border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 8px 10px; min-width: 0; width: 100%; height: 42px; line-height: 1.2; }
+/* Safari (Mac and iPhone) gives date boxes their own size and ignores width:100% */
+input[type="date"] { -webkit-appearance: none; appearance: none; display: block; max-width: 100%; min-width: 0; text-align: left; }
+input[type="date"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
+input[type="date"]::-webkit-datetime-edit { padding: 0; }
+.mh-filters input { height: 42px; box-sizing: border-box; }
+.grid-3 > .actions { align-self: end; }
+.grid-3 > .actions .btn { width: 100%; }
+.btn { border: 1px solid var(--line); background: var(--surface-2); border-radius: 8px; padding: 0 14px; min-height: 42px; display: inline-flex; align-items: center; justify-content: center; line-height: 1.2; -webkit-appearance: none; appearance: none; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.btn:hover { border-color: var(--accent); }
+a.btn { text-decoration: none; color: inherit; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.btn.big { padding: 0 20px; min-height: 48px; font-size: 1.05rem; }
+.btn.danger { color: var(--bad); }
+.btn.confirm { background: var(--bad); border-color: var(--bad); color: #fff; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.linkbtn { background: none; border: none; padding: 2px 4px; color: var(--accent); font-weight: 600; cursor: pointer; }
+.linkbtn.danger { color: var(--bad); }
+.linkbtn.confirm { color: #fff; background: var(--bad); border-radius: 6px; }
+
+/* peg tag: the painted number board on the bank */
+.peg { display: inline-grid; place-items: center; min-width: 2.4em; height: 2.1em; padding: 0 .4em; border-radius: 6px;
+  background: var(--peg); color: var(--peg-fg); font-family: var(--font-display); font-weight: 700; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.peg.off { background: transparent; color: var(--muted); border: 2px dashed var(--line); text-decoration: line-through; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--bg); border-radius: 999px; padding: 6px 12px 6px 8px; cursor: pointer; user-select: none; }
+.chip input { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
+.chip.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+button.pegchip { border: none; background: none; padding: 0; cursor: pointer; }
+
+.draw-board { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.draw-card { display: flex; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); min-width: 0; }
+.draw-card .name { font-weight: 600; overflow-wrap: anywhere; }
+@keyframes flip { from { transform: rotateX(90deg); opacity: 0 } to { transform: none; opacity: 1 } }
+.draw-card.reveal { animation: flip .35s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .draw-card.reveal { animation: none; } }
+
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th { font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+td.num, th.num { text-align: right; }
+.weigh td input.wt { border: 1px solid var(--line); background: var(--bg); border-radius: 8px; height: 42px; font-variant-numeric: tabular-nums; width: 3.4em; text-align: right; padding: 6px 4px; }
+.weigh th, .weigh td { padding-left: 4px; padding-right: 4px; }
+.weigh td input.wt.sm { width: 1.9em; }
+.weigh td input.wt { width: 2.4em; padding: 6px 3px; }
+.weigh .unit { color: var(--muted); font-size: .78rem; margin-left: 1px; margin-right: 3px; }
+.weigh .unit:last-child { margin-right: 0; }
+.weigh .saved { font-size: .8rem; color: var(--good); }
+.pos { font-family: var(--font-display); font-weight: 700; font-size: 1.15rem; width: 2.6em; }
+.pos.p1 { color: var(--gold); } .pos.p2 { color: var(--silver); } .pos.p3 { color: var(--bronze); }
+.weight { font-family: var(--font-display); font-weight: 700; font-size: 1.15rem; }
+.dnw { color: var(--muted); font-style: italic; }
+
+.match-title { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }
+.match-title h2 { font-size: 1.9rem; }
+.pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .78rem; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; border: 1px solid currentColor; }
+.pill.setup { color: var(--warn); } .pill.drawn { color: var(--accent); } .pill.finished { color: var(--muted); }
+
+textarea.fb { width: 100%; min-height: 220px; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 10px; font: .9rem/1.45 var(--font-body); }
+.list { display: grid; gap: 6px; }
+.list-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); flex-wrap: wrap; }
+.list-item .grow { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.angler-contact { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 100%; }
+.angler-contact input[type=email] { flex: 1 1 200px; min-width: 0; }
+.import-box { display: grid; gap: 8px; }
+.import-box textarea { width: 100%; font: inherit; }
+.list-item.inactive .grow { color: var(--muted); text-decoration: line-through; }
+details.match { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+details.match summary { cursor: pointer; padding: 10px 12px; display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; }
+details.match summary .winner { margin-left: auto; color: var(--muted); font-size: .9rem; }
+details.match .body { padding: 0 12px 12px; display: grid; gap: 10px; }
+mark { background: color-mix(in srgb, var(--peg) 55%, transparent); color: inherit; border-radius: 3px; }
+.toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 8px; font-weight: 600; z-index: 20; max-width: calc(100% - 32px); }
+#mh-root { min-width: 0; max-width: 100%; }
+#mh-root th, #mh-root td { padding-left: 6px; padding-right: 6px; }
+#mh-root .mh-match > summary, details.match > summary { position: relative; padding-right: 48px; }
+#mh-root .mh-match > summary::after, details.match > summary::after {
+  content: ""; position: absolute; right: 12px; top: 50%; width: 26px; height: 26px; margin-top: -13px; border-radius: 50%;
+  background: var(--surface-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235a6b61' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") center / 16px no-repeat;
+  transition: transform .2s ease; }
+#mh-root .mh-match[open] > summary::after, details.match[open] > summary::after { transform: rotate(180deg); }
+#mh-root .mh-match > summary:hover::after, details.match > summary:hover::after { background-color: var(--line); }
+@media (prefers-reduced-motion: reduce) { #mh-root .mh-match > summary::after, details.match > summary::after { transition: none; } }
+th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+th.sortable:hover { color: var(--fg); }
+th.sortable::after { content: "\2195"; opacity: .35; margin-left: 4px; font-size: .9em; }
+th.sortable[aria-sort="ascending"]::after { content: "\2191"; opacity: 1; color: var(--accent); }
+th.sortable[aria-sort="descending"]::after { content: "\2193"; opacity: 1; color: var(--accent); }
+th.sortable:focus-visible { outline: 3px solid var(--peg); outline-offset: -3px; }
+.timer { display: grid; gap: 10px; }
+.timer .count { font-family: var(--font-display); font-weight: 700; font-size: clamp(3rem, 16vw, 5.5rem); line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.timer .count.low { color: var(--warn); }
+.timer .count.done { color: var(--bad); }
+.timer-set { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+.timer-set .field input { width: 5em; }
+.btn.on { border-color: var(--accent); color: var(--accent); }
+.allout { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; align-content: center; gap: 18px; text-align: center;
+  background: var(--bad); color: #fff; padding: calc(24px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+.allout h2 { font-size: clamp(3rem, 18vw, 7rem); line-height: .95; }
+.allout p { font-size: 1.1rem; margin: 0; }
+.allout .btn { background: #fff; color: var(--bad); border-color: #fff; min-height: 52px; padding: 0 28px; font-size: 1.1rem; }
+@keyframes pulse { 50% { filter: brightness(1.25); } }
+.allout { animation: pulse 1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .allout { animation: none; } }
+.empty { padding: 18px; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: 8px; }
+
+.acct { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-block: 10px 0; }
+.acct .who { margin-right: auto; color: var(--muted); font-size: .9rem; }
+.btn.sm { min-height: 36px; padding: 0 10px; font-size: .88rem; }
+.acct-panel { display: grid; gap: 12px; padding-block: 12px 0; }
+.acct-panel p { margin: 0; }
+.org-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.org-list li { display: flex; gap: 8px; align-items: center; justify-content: space-between; overflow-wrap: anywhere; }
+.acct-panel input[type=email] { flex: 1 1 14em; min-height: 42px; }
+@media (display-mode: standalone) { body { padding-bottom: env(safe-area-inset-bottom, 0px); } }
+textarea { height: auto; min-height: 84px; resize: vertical; }
+/* sign-in screen */
+#gate { display: none; }
+body.gated #gate { display: block; padding: 24px 16px 48px; }
+body.gated header .tabs, body.gated #main, body.gated #acct, body.gated #acct-panel, body.gated #history-host { display: none !important; }
+.gate-card { max-width: 420px; margin: 0 auto; display: grid; gap: 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+.gate-brand { display: flex; align-items: center; gap: 10px; }
+.gate-brand img { border-radius: 8px; }
+.gate-brand h1 { margin: 0; font-size: 1.3rem; }
+.gate-form { display: grid; gap: 10px; }
+.gate-form .station-head { margin-top: 6px; }
+.gate-links, .gate-alt { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; }
+.gate-card p { margin: 0; }
+.gate-card.wide { max-width: 760px; }
+.sup-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.sup-club { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.sup-head { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 14px; background: none; border: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.sup-body { padding: 0 14px 14px; display: grid; gap: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
+.sup-box, .sup-link { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 10px; }
+.sup-link { background: var(--soft, #f4f6f4); }
+.sup-add { flex-wrap: wrap; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <h1>Fishing Match Manager</h1>
+    <nav class="tabs" aria-label="Sections">
+      <a href="#match" data-tab="match">Match day</a>
+      <a href="#anglers" data-tab="anglers">Anglers</a>
+      <a href="#waters" data-tab="waters">Waters</a>
+      <a href="#results" data-tab="results">Results</a>
+    </nav>
+  </div>
+</header>
+<div id="gate" aria-live="polite"></div>
+<div class="wrap acct" id="acct"></div>
+<div class="wrap acct-panel" id="acct-panel" hidden></div>
+<div class="wrap" id="history-host" hidden><section class="station" style="margin-top:20px"><div class="station-head"><h2>Results</h2><span class="aside">Search by angler, venue or date, or see the season table</span></div><div id="mh-root"></div></section></div>
+<main class="wrap" id="main">
+  <div class="banner" id="loading">Loading the club's anglers, pegs and matches…</div>
+</main>
+<div class="toast" id="toast" hidden></div>
+<div class="allout" id="allout" hidden role="alertdialog" aria-live="assertive" aria-labelledby="allout-h"><h2 id="allout-h">All out</h2><p id="allout-p">Time's up. Stop fishing.</p><button class="btn" id="allout-ok" type="button">OK</button></div>
+
+<script src="/config.js"></script>
+<script src="/vendor/firebase-12.19.0/firebase-app-compat.js"></script>
+<script src="/vendor/firebase-12.19.0/firebase-auth-compat.js"></script>
+<script src="/vendor/firebase-12.19.0/firebase-firestore-compat.js"></script>
+<script src="/vendor/firebase-12.19.0/firebase-functions-compat.js"></script>
+<script src="/vendor/firebase-12.19.0/firebase-messaging-compat.js"></script>
+<script>
+/*
+ * Facebook post text for a finished fishing match.
+ * Usage: formatFacebookPost(match, options) -> string
+ *
+ * Canonical match record (agreed with the match day and results history threads):
+ * match = {
+ *   id, date: "YYYY-MM-DD", venue, title?, notes?, finishedAt,
+ *   results: [ { anglerId, anglerName, peg: "12", weightGrams: 6521, dnw: false }, ... ]
+ * }
+ * Weights are integer grams. Shown as lb/oz/dr by default (drams only when there are some), or kg with { unit: "kg" }.
+ * Results may be unsorted: heaviest first, ties share a place, DNW listed last.
+ * Exposed as window.formatFacebookPost(match, options) (and FbPost.*).
+ */
+(function (root) {
+  "use strict";
+
+  var DEFAULTS = {
+    clubName: "",          // shown in the header line if set
+    unit: "lboz",          // "lboz" or "kg"
+    maxPlacings: 10,       // 0 = list everybody who weighed
+    showPegs: true,
+    showDnw: true,         // list anglers who did not weigh
+    showTotals: true,      // anglers fished + total weight
+    medals: true,          // emoji for 1st-3rd
+    hashtags: ["#fishing", "#matchfishing"],
+    footer: "Thanks to everyone who fished. Next match details to follow."
+  };
+
+  var GRAMS_PER_DR = 453.59237 / 256; // 16 drams = 1oz
+
+  function toGrams(r) {
+    if (r == null || r.dnw) return null;
+    var g = r.weightGrams;
+    if (g === null || g === undefined || g === "") return null;
+    g = Number(g);
+    return isFinite(g) && g >= 0 ? Math.round(g) : null;
+  }
+
+  function formatWeight(grams, unit) {
+    if (unit === "kg") return (grams / 1000).toFixed(2) + "kg";
+    var d = Math.round(grams / GRAMS_PER_DR);
+    var lb = Math.floor(d / 256), rem = Math.floor(d / 16) % 16, dr = d % 16;
+    var drTxt = dr ? " " + dr + "dr" : "";
+    if (lb === 0) return rem + "oz" + drTxt;
+    if (rem === 0 && !dr) return lb + "lb";
+    return lb + "lb " + rem + "oz" + drTxt;
+  }
+
+  function ordinal(n) {
+    var s = ["th", "st", "nd", "rd"], v = n % 100;
+    return n + (s[(v - 20) % 10] || s[v] || s[0]);
+  }
+
+  function formatDate(iso) {
+    if (!iso) return "";
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+    if (!m) return String(iso);
+    var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    var days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    var months = ["January", "February", "March", "April", "May", "June", "July",
+                  "August", "September", "October", "November", "December"];
+    return days[d.getUTCDay()] + " " + d.getUTCDate() + " " + months[d.getUTCMonth()] + " " + d.getUTCFullYear();
+  }
+
+  // Sort heaviest first; weights that look the same once shown give a shared place ("=2nd").
+  function rankResults(results, unit) {
+    var weighed = [], dnw = [];
+    (results || []).forEach(function (r) {
+      var g = toGrams(r);
+      var item = { angler: r.anglerName || r.angler || "Unknown", peg: r.peg, g: g };
+      if (g == null) dnw.push(item); else weighed.push(item);
+    });
+    weighed.sort(function (a, b) { return b.g - a.g || String(a.angler).localeCompare(String(b.angler)); });
+    weighed.forEach(function (r, i) {
+      r.place = (i > 0 && formatWeight(weighed[i - 1].g, unit) === formatWeight(r.g, unit)) ? weighed[i - 1].place : i + 1;
+    });
+    weighed.forEach(function (r) {
+      r.tied = weighed.filter(function (o) { return o.place === r.place; }).length > 1;
+    });
+    return { weighed: weighed, dnw: dnw };
+  }
+
+  function formatFacebookPost(match, options) {
+    var o = {}, k;
+    for (k in DEFAULTS) o[k] = DEFAULTS[k];
+    for (k in (options || {})) if (options[k] !== undefined) o[k] = options[k];
+
+    var ranked = rankResults(match.results, o.unit);
+    var lines = [];
+    var medal = { 1: "🥇", 2: "🥈", 3: "🥉" };
+
+    var title = [o.clubName, match.title || match.name].filter(Boolean).join(" – ");
+    lines.push("🎣 " + (title || "Match") + " results");
+    var sub = [match.venue, formatDate(match.date)].filter(Boolean).join(", ");
+    if (sub) lines.push("📍 " + sub);
+    lines.push("");
+
+    if (ranked.weighed.length === 0) {
+      lines.push("Tough day! Nobody weighed in.");
+    } else {
+      var w = ranked.weighed[0];
+      var winners = ranked.weighed.filter(function (r) { return r.place === 1; });
+      var names = winners.map(function (r) { return r.angler; });
+      var winnerNames = names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names[0];
+      var pegTxt = o.showPegs && winners.length === 1 && w.peg != null && w.peg !== "" ? " from peg " + w.peg : "";
+      lines.push("🏆 " + (winners.length > 1 ? "Joint winners: " : "Congratulations to ") +
+        winnerNames + (winners.length > 1 ? "" : " on the win") + pegTxt + " with " + formatWeight(w.g, o.unit) + "!");
+      lines.push("");
+      lines.push("Results:");
+
+      var list = o.maxPlacings > 0
+        ? ranked.weighed.filter(function (r) { return r.place <= o.maxPlacings; })
+        : ranked.weighed;
+      list.forEach(function (r) {
+        var prefix = (o.medals && medal[r.place]) ? medal[r.place] + " " : "";
+        var place = (r.tied ? "=" : "") + ordinal(r.place);
+        var peg = o.showPegs && r.peg != null && r.peg !== "" ? " (Peg " + r.peg + ")" : "";
+        lines.push(prefix + place + " " + r.angler + peg + " – " + formatWeight(r.g, o.unit));
+      });
+      var hidden = ranked.weighed.length - list.length;
+      if (hidden > 0) lines.push("…plus " + hidden + " more who weighed in.");
+    }
+
+    if (o.showDnw && ranked.dnw.length) {
+      lines.push("");
+      lines.push("DNW: " + ranked.dnw.map(function (r) { return r.angler; }).join(", "));
+    }
+
+    if (o.showTotals) {
+      // add up each net as shown (to the dram), so the total matches the listed weights
+      var total = ranked.weighed.reduce(function (s, r) { return s + Math.round(r.g / GRAMS_PER_DR) * GRAMS_PER_DR; }, 0);
+      var fished = ranked.weighed.length + ranked.dnw.length;
+      lines.push("");
+      lines.push("👥 " + fished + " angler" + (fished === 1 ? "" : "s") + " fished" +
+        (ranked.weighed.length ? ", " + formatWeight(total, o.unit) + " caught in total." : "."));
+    }
+
+    if (o.footer) { lines.push(""); lines.push(o.footer); }
+    if (o.hashtags && o.hashtags.length) { lines.push(""); lines.push(o.hashtags.join(" ")); }
+
+    return lines.join("\n");
+  }
+
+  var api = { formatFacebookPost: formatFacebookPost, formatWeight: formatWeight,
+              rankResults: rankResults, DEFAULTS: DEFAULTS };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  if (root) { root.FbPost = api; root.formatFacebookPost = formatFacebookPost; }
+})(this);
+
+</script>
+<script>
+/*
+ * matchHistory.js - search and display past match results.
+ * Plain script, no build. Exposes window.MatchHistory.
+ * Storage-agnostic: every function takes the array of match records;
+ * the match day app does all loading and saving (Artifact db, "matches" collection).
+ *
+ * Match record (canonical, shared with the match day and Facebook threads):
+ * { id, date "YYYY-MM-DD", venue, title?, notes?, finishedAt ISO,
+ *   status?, results: [{ anglerId, anglerName, peg, weightGrams, dnw }] }
+ * Only status "finished" (or records with no status) count as history.
+ */
+(function (global) {
+  'use strict';
+  var GRAMS_PER_OZ = 28.349523125;
+
+  function norm(s) { return String(s == null ? '' : s).trim().toLowerCase(); }
+  function isFinished(m) { return m && Array.isArray(m.results) && (!m.status || m.status === 'finished'); }
+
+  // Ranked copy of a match's results: heaviest first, equal weights share a place, DNW last with position null.
+  function positions(match) {
+    var rs = (match && match.results || []).map(function (r) {
+      return Object.assign({}, r, { weightGrams: Math.round(Number(r.weightGrams) || 0), dnw: !!r.dnw });
+    });
+    var weighed = rs.filter(function (r) { return !r.dnw; })
+      .sort(function (a, b) { return b.weightGrams - a.weightGrams; });
+    var dnw = rs.filter(function (r) { return r.dnw; })
+      .sort(function (a, b) { return String(a.anglerName).localeCompare(String(b.anglerName)); });
+    var place = 0, prev = null;
+    weighed.forEach(function (r, i) {
+      if (r.weightGrams !== prev) { place = i + 1; prev = r.weightGrams; }
+      r.position = place;
+    });
+    dnw.forEach(function (r) { r.position = null; });
+    return weighed.concat(dnw);
+  }
+
+  /*
+   * filter: { angler?, venue?, from?, to?, text? }
+   *   angler, venue: case-insensitive "contains"; from/to: YYYY-MM-DD inclusive;
+   *   text: anywhere in venue, title, notes or angler names.
+   * Returns finished matches only, newest first.
+   */
+  function filterMatches(matches, filter) {
+    filter = filter || {};
+    var a = norm(filter.angler), v = norm(filter.venue), t = norm(filter.text);
+    return (matches || []).filter(isFinished).filter(function (m) {
+      if (filter.from && m.date < filter.from) return false;
+      if (filter.to && m.date > filter.to) return false;
+      if (v && norm(m.venue).indexOf(v) < 0) return false;
+      if (a && !m.results.some(function (r) { return norm(r.anglerName).indexOf(a) >= 0; })) return false;
+      if (t) {
+        var hay = [m.venue, m.title, m.notes].concat(m.results.map(function (r) { return r.anglerName; }))
+          .map(norm).join(' | ');
+        if (hay.indexOf(t) < 0) return false;
+      }
+      return true;
+    }).sort(function (x, y) {
+      if (x.date !== y.date) return x.date < y.date ? 1 : -1;
+      return String(y.finishedAt || '').localeCompare(String(x.finishedAt || ''));
+    });
+  }
+
+  function anglerNames(matches) {
+    var set = {};
+    (matches || []).filter(isFinished).forEach(function (m) { m.results.forEach(function (r) { if (r.anglerName) set[r.anglerName] = 1; }); });
+    return Object.keys(set).sort(function (a, b) { return a.localeCompare(b); });
+  }
+  function venues(matches) {
+    var set = {};
+    (matches || []).filter(isFinished).forEach(function (m) { if (m.venue) set[m.venue] = 1; });
+    return Object.keys(set).sort(function (a, b) { return a.localeCompare(b); });
+  }
+
+  // One angler's record. Matched by exact (case-insensitive) name; filter as in filterMatches.
+  function anglerStats(matches, name, filter) {
+    var n = norm(name), rows = [];
+    filterMatches(matches, filter).forEach(function (m) {
+      var ranked = positions(m);
+      ranked.forEach(function (r) {
+        if (norm(r.anglerName) === n) rows.push({
+          matchId: m.id, date: m.date, venue: m.venue, title: m.title || '', peg: r.peg,
+          weightGrams: r.weightGrams, dnw: r.dnw, position: r.position, field: ranked.length
+        });
+      });
+    });
+    var weighed = rows.filter(function (r) { return !r.dnw; });
+    // add up each net as shown (to the dram), so totals match the listed weights
+    var total = weighed.reduce(function (s, r) { return s + Math.round(r.weightGrams / (GRAMS_PER_OZ / 16)) * GRAMS_PER_OZ / 16; }, 0);
+    return {
+      name: name, matches: rows.length,
+      wins: rows.filter(function (r) { return r.position === 1; }).length,
+      totalGrams: total,
+      averageGrams: weighed.length ? Math.round(total / weighed.length) : 0,
+      bestGrams: weighed.reduce(function (b, r) { return Math.max(b, r.weightGrams); }, 0),
+      rows: rows
+    };
+  }
+
+  // Everyone's totals over the filtered matches, heaviest total first (a simple season table).
+  function leaderboard(matches, filter) {
+    return anglerNames(filterMatches(matches, filter))
+      .map(function (name) { return anglerStats(matches, name, filter); })
+      .sort(function (a, b) { return b.totalGrams - a.totalGrams || b.wins - a.wins || a.name.localeCompare(b.name); });
+  }
+
+  function toLbOz(grams) {
+    var d = Math.round((grams || 0) / (GRAMS_PER_OZ / 16)); // 16 drams = 1oz
+    return { lb: Math.floor(d / 256), oz: Math.floor(d / 16) % 16, dr: d % 16 };
+  }
+  function fromLbOz(lb, oz, dr) { return Math.round((((Number(lb) || 0) * 16 + (Number(oz) || 0)) * 16 + (Number(dr) || 0)) * GRAMS_PER_OZ / 16); }
+  function formatWeight(grams, unit) {
+    if (unit === 'kg') return ((grams || 0) / 1000).toFixed(3) + 'kg';
+    var w = toLbOz(grams);
+    return w.lb + 'lb ' + w.oz + 'oz' + (w.dr ? ' ' + w.dr + 'dr' : '');
+  }
+  function formatDate(iso) {
+    var p = String(iso || '').split('-');
+    if (p.length !== 3) return iso || '';
+    var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
+    return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  }
+  function ordinal(n) {
+    if (n == null) return 'DNW';
+    var s = ['th', 'st', 'nd', 'rd'], v = n % 100;
+    return n + (s[(v - 20) % 10] || s[v] || s[0]);
+  }
+
+  /* ---------------- UI ----------------
+   * render(container, matches, opts?)  opts: { unit: 'lboz'|'kg', onOpenMatch?(match) }
+   * Returns { update(matches) } so the host can push fresh data in.
+   * Styles are scoped under .mh and use the host page's CSS variables when present.
+   */
+  var CSS = '' +
+    '.mh{--mh-fg:var(--fg,#1b2a24);--mh-muted:var(--muted,#5f6f68);--mh-line:var(--line,#d8e0dc);--mh-bg:var(--card,#fff);--mh-accent:var(--accent,#1f6f54);font:inherit;color:var(--mh-fg)}' +
+    '@media (prefers-color-scheme:dark){.mh{--mh-fg:var(--fg,#e6eee9);--mh-muted:var(--muted,#9fb1a8);--mh-line:var(--line,#2f3d37);--mh-bg:var(--card,#17201c);--mh-accent:var(--accent,#5cc49a)}}' +
+    '.mh *{box-sizing:border-box}' +
+    '.mh-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:12px}' +
+    '.mh-filters label{display:flex;flex-direction:column;font-size:12px;color:var(--mh-muted);gap:3px}' +
+    '.mh-filters input,.mh-filters select{font:inherit;font-size:15px;padding:8px;border:1px solid var(--mh-line);border-radius:8px;background:var(--mh-bg);color:var(--mh-fg);min-width:0}' +
+    '.mh-tabs{display:flex;gap:6px;margin-bottom:12px}' +
+    '.mh-tabs button,.mh-clear{font:inherit;font-size:14px;padding:6px 12px;border:1px solid var(--mh-line);border-radius:999px;background:var(--mh-bg);color:var(--mh-fg);cursor:pointer}' +
+    '.mh-tabs button[aria-pressed=true]{background:var(--mh-accent);border-color:var(--mh-accent);color:#fff}' +
+    '.mh-summary{font-size:13px;color:var(--mh-muted);margin:0 0 8px}' +
+    '.mh-match{border:1px solid var(--mh-line);border-radius:10px;background:var(--mh-bg);margin-bottom:10px;overflow:hidden}' +
+    '.mh-match summary{cursor:pointer;padding:10px 12px;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;list-style:none}' +
+    '.mh-match summary::-webkit-details-marker{display:none}' +
+    '.mh-match summary b{font-weight:600}' +
+    '.mh-sub{color:var(--mh-muted);font-size:13px}' +
+    '.mh table{width:100%;border-collapse:collapse;font-size:14px}' +
+    '.mh th,.mh td{text-align:left;padding:6px 12px;border-top:1px solid var(--mh-line)}' +
+    '.mh th{font-size:12px;color:var(--mh-muted);font-weight:500}' +
+    '.mh td.num,.mh th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}' +
+    '.mh tr.hit td{background:color-mix(in srgb,var(--mh-accent) 12%,transparent)}' +
+    '.mh-empty{padding:24px;text-align:center;color:var(--mh-muted)}' +
+    '.mh-notes{padding:0 12px 10px;font-size:13px;color:var(--mh-muted)}' +
+    '.mh-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-bottom:12px}' +
+    '.mh-stat{border:1px solid var(--mh-line);border-radius:10px;padding:10px;background:var(--mh-bg)}' +
+    '.mh-stat span{display:block;font-size:12px;color:var(--mh-muted)}.mh-stat b{font-size:18px;font-variant-numeric:tabular-nums}' +
+    '.mh-scroll{overflow-x:auto;border:1px solid var(--mh-line);border-radius:10px;background:var(--mh-bg)}' +
+    '.mh-scroll table tr:first-child th{border-top:0}' +
+    '.mh a.mh-link{color:var(--mh-accent);cursor:pointer;text-decoration:underline;white-space:nowrap}';
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function injectCss(doc) {
+    if (doc.getElementById('mh-css')) return;
+    var st = doc.createElement('style'); st.id = 'mh-css'; st.textContent = CSS; doc.head.appendChild(st);
+  }
+
+  function render(container, matches, opts) {
+    opts = opts || {};
+    var unit = opts.unit || 'lboz';
+    var data = matches || [];
+    var state = { view: 'matches', angler: '', venue: '', from: '', to: '', text: '' };
+    injectCss(container.ownerDocument);
+    container.classList.add('mh');
+    container.innerHTML =
+      '<div class="mh-tabs" role="group" aria-label="View">' +
+        '<button type="button" data-view="matches" aria-pressed="true">Matches</button>' +
+        '<button type="button" data-view="table" aria-pressed="false">Season table</button>' +
+      '</div>' +
+      '<div class="mh-filters">' +
+        '<label>Angler<input data-f="angler" list="mh-anglers" placeholder="Any angler" autocomplete="off"></label>' +
+        '<label>Venue<input data-f="venue" list="mh-venues" placeholder="Any venue" autocomplete="off"></label>' +
+        '<label>From<input data-f="from" type="date"></label>' +
+        '<label>To<input data-f="to" type="date"></label>' +
+        '<label>Search<input data-f="text" type="search" placeholder="Title, notes…"></label>' +
+      '</div>' +
+      '<datalist id="mh-anglers"></datalist><datalist id="mh-venues"></datalist>' +
+      '<p class="mh-summary" aria-live="polite"></p><div class="mh-body"></div>';
+
+    var body = container.querySelector('.mh-body'), summary = container.querySelector('.mh-summary');
+    container.querySelectorAll('[data-f]').forEach(function (el) {
+      el.addEventListener('input', function () { state[el.dataset.f] = el.value; draw(); });
+    });
+    container.querySelectorAll('[data-view]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        state.view = b.dataset.view;
+        container.querySelectorAll('[data-view]').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+        draw();
+      });
+    });
+    body.addEventListener('click', function (e) {
+      var pb = e.target.closest('[data-pdf]');
+      if (pb) { e.preventDefault(); opts.onPdf(pb.dataset.pdf); return; }
+      var a = e.target.closest('[data-angler]');
+      if (a) { e.preventDefault(); setAngler(a.dataset.angler); }
+    });
+    function setAngler(name) {
+      state.angler = name;
+      container.querySelector('[data-f="angler"]').value = name;
+      draw();
+    }
+    function filter() { return { angler: state.angler, venue: state.venue, from: state.from, to: state.to, text: state.text }; }
+    function w(g) { return esc(formatWeight(g, unit)); }
+
+    function drawLists() {
+      container.querySelector('#mh-anglers').innerHTML = anglerNames(data).map(function (n) { return '<option value="' + esc(n) + '">'; }).join('');
+      container.querySelector('#mh-venues').innerHTML = venues(data).map(function (n) { return '<option value="' + esc(n) + '">'; }).join('');
+    }
+
+    function anglerPanel(list) {
+      // Show a stats panel when the angler box exactly names one angler.
+      var exact = anglerNames(data).filter(function (n) { return norm(n) === norm(state.angler); })[0];
+      if (!exact) return '';
+      var s = anglerStats(data, exact, filter());
+      return '<div class="mh-stats">' +
+        '<div class="mh-stat"><span>Matches</span><b>' + s.matches + '</b></div>' +
+        '<div class="mh-stat"><span>Wins</span><b>' + s.wins + '</b></div>' +
+        '<div class="mh-stat"><span>Total</span><b>' + w(s.totalGrams) + '</b></div>' +
+        '<div class="mh-stat"><span>Average</span><b>' + w(s.averageGrams) + '</b></div>' +
+        '<div class="mh-stat"><span>Best</span><b>' + w(s.bestGrams) + '</b></div>' +
+      '</div>';
+    }
+
+    function drawMatches(list) {
+      var hitName = norm(state.angler);
+      return anglerPanel(list) + list.map(function (m, i) {
+        var ranked = positions(m);
+        var winner = ranked[0] && !ranked[0].dnw ? ranked[0] : null;
+        var mine = hitName ? ranked.filter(function (r) { return norm(r.anglerName).indexOf(hitName) >= 0; })[0] : null;
+        var head = '<b>' + esc(formatDate(m.date)) + '</b><span>' + esc(m.venue || 'Unknown venue') + '</span>' +
+          (m.title ? '<span class="mh-sub">' + esc(m.title) + '</span>' : '') +
+          '<span class="mh-sub">' + ranked.length + ' anglers' +
+          (winner ? ' · won by ' + esc(winner.anglerName) + ' ' + w(winner.weightGrams) : '') +
+          (mine ? ' · ' + esc(mine.anglerName) + ' ' + ordinal(mine.position) : '') + '</span>';
+        var rows = ranked.map(function (r) {
+          var hit = hitName && norm(r.anglerName).indexOf(hitName) >= 0;
+          return '<tr' + (hit ? ' class="hit"' : '') + '><td>' + ordinal(r.position) + '</td>' +
+            '<td><a class="mh-link" data-angler="' + esc(r.anglerName) + '">' + esc(r.anglerName) + '</a></td>' +
+            '<td class="num">' + esc(r.peg) + '</td>' +
+            '<td class="num">' + (r.dnw ? 'DNW' : w(r.weightGrams)) + '</td></tr>';
+        }).join('');
+        return '<details class="mh-match"' + (i === 0 ? ' open' : '') + '><summary>' + head + '</summary>' +
+          '<div style="overflow-x:auto"><table><thead><tr><th>Pos</th><th>Angler</th><th class="num">Peg</th><th class="num">Weight</th></tr></thead>' +
+          '<tbody>' + rows + '</tbody></table></div>' +
+          (m.notes ? '<div class="mh-notes">' + esc(m.notes) + '</div>' : '') +
+          (opts.onPdf && m.id ? '<div style="margin-top:8px"><button type="button" class="mh-clear" data-pdf="' + esc(m.id) + '">PDF of these results</button></div>' : '') + '</details>';
+      }).join('');
+    }
+
+    function drawTable() {
+      var f = filter(); var a = f.angler; f.angler = '';  // table covers everyone in the matching matches
+      var board = leaderboard(data, f).filter(function (s) { return !a || norm(s.name).indexOf(norm(a)) >= 0; });
+      if (!board.length) return '';
+      return '<div class="mh-scroll"><table><thead><tr><th>Angler</th><th class="num">Matches</th><th class="num">Wins</th>' +
+        '<th class="num">Total</th><th class="num">Average</th><th class="num">Best</th></tr></thead><tbody>' +
+        board.map(function (s) {
+          return '<tr><td><a class="mh-link" data-angler="' + esc(s.name) + '">' + esc(s.name) + '</a></td>' +
+            '<td class="num">' + s.matches + '</td><td class="num">' + s.wins + '</td>' +
+            '<td class="num">' + w(s.totalGrams) + '</td><td class="num">' + w(s.averageGrams) + '</td>' +
+            '<td class="num">' + w(s.bestGrams) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+
+    function draw() {
+      var list = filterMatches(data, filter());
+      var all = filterMatches(data, {}).length;
+      if (!all) {
+        summary.textContent = '';
+        body.innerHTML = '<div class="mh-empty">No finished matches yet. Results appear here once a match is finished.</div>';
+        return;
+      }
+      summary.textContent = list.length === all ? all + ' matches' : list.length + ' of ' + all + ' matches';
+      var html = state.view === 'table' ? drawTable() : drawMatches(list);
+      body.innerHTML = html || '<div class="mh-empty">No matches fit that search.</div>';
+    }
+
+    drawLists(); draw();
+    return {
+      update: function (m) { data = m || []; drawLists(); draw(); },
+      setAngler: setAngler
+    };
+  }
+
+  global.MatchHistory = {
+    positions: positions, filterMatches: filterMatches, anglerStats: anglerStats, leaderboard: leaderboard,
+    anglerNames: anglerNames, venues: venues,
+    toLbOz: toLbOz, fromLbOz: fromLbOz, formatWeight: formatWeight, formatDate: formatDate, ordinal: ordinal,
+    render: render
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
+(function () {
+"use strict";
+
+/* ---------- helpers ---------- */
+var GRAMS_PER_DR = 453.59237 / 256; // 16 drams = 1oz, 16oz = 1lb
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+function toGrams(lb, oz, dr) { var t = ((Number(lb) || 0) * 16 + (Number(oz) || 0)) * 16 + (Number(dr) || 0); return Math.round(t * GRAMS_PER_DR); }
+function fromGrams(g) { var d = Math.round(g / GRAMS_PER_DR); return { lb: Math.floor(d / 256), oz: Math.floor(d / 16) % 16, dr: d % 16 }; }
+// drams are shown only when there are some, so older lb/oz results read as before
+function fmtWeight(g) { if (g == null) return ""; var w = fromGrams(g); return w.lb + "lb " + w.oz + "oz" + (w.dr ? " " + w.dr + "dr" : ""); }
+function today() { var d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+function fmtDate(iso) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); if (!m) return iso || "";
+  return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+}
+function ordinal(n) { var s = ["th", "st", "nd", "rd"], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
+function pegSort(a, b) {
+  var na = parseFloat(a.label), nb = parseFloat(b.label);
+  if (!isNaN(na) && !isNaN(nb) && na !== nb) return na - nb;
+  return String(a.label).localeCompare(String(b.label), undefined, { numeric: true });
+}
+function randInt(n) { var a = new Uint32Array(1); var lim = Math.floor(4294967296 / n) * n, x; do { crypto.getRandomValues(a); x = a[0]; } while (x >= lim); return x % n; }
+function shuffle(arr) { arr = arr.slice(); for (var i = arr.length - 1; i > 0; i--) { var j = randInt(i + 1); var t = arr[i]; arr[i] = arr[j]; arr[j] = t; } return arr; }
+function newId(prefix) { var a = new Uint8Array(6); crypto.getRandomValues(a); return prefix + Date.now().toString(36) + Array.from(a, function (b) { return b.toString(16).padStart(2, "0"); }).join(""); }
+var toastTimer;
+function toast(msg) { var t = document.getElementById("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, 2600); }
+function copyText(text, okMsg) {
+  try {
+    navigator.clipboard.writeText(text).then(function () { toast(okMsg || "Copied"); }, function () { toast("Couldn't copy. Select the text and copy it by hand."); });
+  } catch (e) { toast("Couldn't copy. Select the text and copy it by hand."); }
+}
+
+/* Rank results: heaviest first, ties share a place, DNW (or no weight) last. */
+function rank(results) {
+  var weighed = [], dnw = [];
+  (results || []).forEach(function (r) { (r.dnw || r.weightGrams == null ? dnw : weighed).push(r); });
+  weighed.sort(function (a, b) { return b.weightGrams - a.weightGrams || String(a.anglerName).localeCompare(b.anglerName); });
+  var out = weighed.map(function (r, i) { return { r: r, place: 0 }; });
+  out.forEach(function (o, i) {
+    o.place = (i > 0 && fmtWeight(out[i - 1].r.weightGrams) === fmtWeight(o.r.weightGrams)) ? out[i - 1].place : i + 1;
+  });
+  out.forEach(function (o) { o.tied = out.filter(function (x) { return x.place === o.place; }).length > 1; });
+  dnw.sort(function (a, b) { return String(a.anglerName).localeCompare(b.anglerName); });
+  return { weighed: out, dnw: dnw };
+}
+
+/* ---------- storage: the artifact's shared db, or a local stand-in ---------- */
+function localDb() {
+  var KEY = "mdm.local.v1", data = {};
+  try { data = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+  var listeners = {};
+  function persist() { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) {} }
+  function snap(col) {
+    var docs = Object.keys(data[col] || {}).sort().map(function (id) { var d = data[col][id]; return { id: id, exists: true, data: function () { return d; }, metadata: { fromCache: false } }; });
+    return { docs: docs, size: docs.length, empty: !docs.length, metadata: { fromCache: false, hasPendingWrites: false } };
+  }
+  function fire(col) { (listeners[col] || []).forEach(function (fn) { fn(snap(col)); }); }
+  return {
+    collection: function (col) {
+      return {
+        onSnapshot: function (fn) { (listeners[col] = listeners[col] || []).push(fn); setTimeout(function () { fn(snap(col)); }, 0); return function () {}; },
+        doc: function (id) {
+          return {
+            set: function (v) { data[col] = data[col] || {}; data[col][id] = JSON.parse(JSON.stringify(v)); persist(); fire(col); return Promise.resolve(); },
+            update: function (v) { if (!data[col] || !data[col][id]) return Promise.reject({ code: "invalid_argument" }); Object.assign(data[col][id], JSON.parse(JSON.stringify(v))); persist(); fire(col); return Promise.resolve(); },
+            delete: function () { if (data[col]) delete data[col][id]; persist(); fire(col); return Promise.resolve(); }
+          };
+        }
+      };
+    }
+  };
+}
+
+var db = null, shared = false, readOnly = false;
+var state = { anglers: [], waters: [], matches: [], loaded: { anglers: false, waters: false, matches: false }, error: null };
+var ui = { tab: "match", search: "", openMatch: null, armed: null, revealIds: null, fbFor: null };
+
+/* One write at a time per document. */
+var queues = {};
+function write(col, id, fn) {
+  var key = col + "/" + id;
+  var p = (queues[key] || Promise.resolve()).then(fn).catch(function (e) {
+    if (e && (e.code === "invalid_argument" || e.code === "permission-denied")) { readOnly = true; toast("You can view this app but not change it."); render(); }
+    else if (e && (e.code === "quota_exceeded" || e.code === "resource-exhausted")) toast("Storage is full. Delete some old matches.");
+    else toast("Couldn't save. Check your connection and try again.");
+    throw e;
+  });
+  queues[key] = p.catch(function () {});
+  return p;
+}
+function setDoc(col, id, body) { return write(col, id, function () { return db.collection(col).doc(id).set(body); }); }
+function updDoc(col, id, body) { return write(col, id, function () { return db.collection(col).doc(id).update(body); }); }
+function delDoc(col, id) { return write(col, id, function () { return db.collection(col).doc(id).delete(); }); }
+
+function subscribe(col) {
+  var timer = setTimeout(function () { if (!state.loaded[col]) { state.error = "The club's data can't be reached yet. Check your connection; it will load when it can."; render(); } }, 10000);
+  db.collection(col).onSnapshot(function (snap) {
+    state[col] = snap.docs.map(function (d) { var o = Object.assign({}, d.data()); o.id = d.id; return o; });
+    if (!snap.metadata.fromCache) { state.loaded[col] = true; clearTimeout(timer); state.error = null; }
+    else state.loaded[col] = state.loaded[col] || snap.docs.length > 0;
+    render();
+  }, function (e) { clearTimeout(timer); state.loaded[col] = true; state.error = "Live updates stopped (" + e.code + "). Reload the page to reconnect."; render(); });
+}
+
+/* ---------- derived ---------- */
+function anglerById(id) { return state.anglers.find(function (a) { return a.id === id; }); }
+function activeAnglers() { return state.anglers.filter(function (a) { return a.active !== false; }).sort(function (a, b) { return a.name.localeCompare(b.name); }); }
+/* A water's pegs are numbered 1 to maxPegs; disabledPegs lists the ones out of use for good. */
+function waterById(id) { return state.waters.find(function (w) { return w.id === id; }); }
+function sortedWaters() { return state.waters.slice().sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); }); }
+function allPegs(w) { var out = [], n = Math.min(Math.max(parseInt(w && w.maxPegs, 10) || 0, 0), 500); for (var i = 1; i <= n; i++) out.push({ id: String(i), label: String(i) }); return out; }
+function enabledPegs(w) { var off = (w && w.disabledPegs) || []; return allPegs(w).filter(function (p) { return off.indexOf(p.id) < 0; }); }
+function currentMatch() {
+  return state.matches.filter(function (m) { return m.status !== "finished"; }).sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); })[0] || null;
+}
+function finishedMatches() {
+  return state.matches.filter(function (m) { return m.status === "finished"; })
+    .sort(function (a, b) { return String(b.date).localeCompare(String(a.date)) || String(b.finishedAt).localeCompare(String(a.finishedAt)); });
+}
+function matchTitle(m) { return m.title || (m.venue ? m.venue + " match" : "Club match"); }
+function fbText(m) {
+  var rec = { id: m.id, date: m.date, venue: m.venue, title: m.title, notes: m.notes, finishedAt: m.finishedAt, results: m.results || [] };
+  if (typeof window.formatFacebookPost === "function") return window.formatFacebookPost(rec, { unit: "lboz" });
+  var r = rank(rec.results), lines = [matchTitle(m) + " results", [m.venue, fmtDate(m.date)].filter(Boolean).join(", "), ""];
+  r.weighed.forEach(function (o) { lines.push((o.tied ? "=" : "") + ordinal(o.place) + " " + o.r.anglerName + " (Peg " + o.r.peg + ") " + fmtWeight(o.r.weightGrams)); });
+  if (r.dnw.length) lines.push("", "DNW: " + r.dnw.map(function (x) { return x.anglerName; }).join(", "));
+  return lines.join("\n");
+}
+function drawText(m) {
+  var res = (m.results || []).slice().sort(function (a, b) { return pegSort({ label: a.peg }, { label: b.peg }); });
+  return ["🎣 Peg draw: " + matchTitle(m), [m.venue, fmtDate(m.date)].filter(Boolean).join(", "), ""]
+    .concat(res.map(function (r) { return "Peg " + r.peg + ": " + r.anglerName; })).join("\n");
+}
+
+/* ---------- two-tap confirm (dialogs are not available) ---------- */
+function armed(key) { return ui.armed === key; }
+function arm(key) { ui.armed = key; render(); setTimeout(function () { if (ui.armed === key) { ui.armed = null; render(); } }, 4000); }
+
+/* ---------- rendering ---------- */
+var main = document.getElementById("main");
+function render() {
+  document.querySelectorAll("nav.tabs a").forEach(function (a) { if (a.dataset.tab === ui.tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  var loaded = state.loaded.anglers && state.loaded.waters && state.loaded.matches;
+  // keep focus and typing intact on the weigh-in table
+  var focus = document.activeElement && document.activeElement.id && main.contains(document.activeElement) ? { id: document.activeElement.id, val: document.activeElement.value, s: document.activeElement.selectionStart, e: document.activeElement.selectionEnd } : null;
+  var html = "";
+  if (state.error) html += '<div class="banner warn">' + esc(state.error) + "</div>";
+  if (!shared) html += '<div class="banner warn">Shared storage isn\'t available here, so everything you enter is kept only in this browser. Open the app from its claude.ai link while signed in to share it with the club.</div>';
+  if (readOnly) html += '<div class="banner">You can see everything for your club. Only club admins can make changes.</div>';
+  if (!loaded && !state.error) html += '<div class="banner">Loading the club\'s anglers, pegs and matches…</div>';
+  else if (ui.tab === "match") html += viewMatch();
+  else if (ui.tab === "anglers") html += viewAnglers();
+  else if (ui.tab === "waters") html += viewWaters();
+  else html += viewResults();
+  // keep what was typed in the weight boxes (a blank oz or dr box stays blank, not 0) while it matches what is saved
+  var typed = {};
+  main.querySelectorAll("input[data-act=weight]").forEach(function (el) { typed[el.id] = el.value; });
+  main.innerHTML = html;
+  var cm = ui.tab === "match" ? currentMatch() : null;
+  if (cm) (cm.results || []).forEach(function (r) {
+    var lb = typed["lb-" + r.anglerId], oz = typed["oz-" + r.anglerId], dr = typed["dr-" + r.anglerId];
+    if (lb === undefined || oz === undefined || dr === undefined || r.dnw) return;
+    var g = (lb === "" && oz === "" && dr === "") ? null : toGrams(lb, oz, dr);
+    if (g === (r.weightGrams == null ? null : r.weightGrams)) {
+      var a = document.getElementById("lb-" + r.anglerId), b = document.getElementById("oz-" + r.anglerId), c = document.getElementById("dr-" + r.anglerId);
+      if (a) a.value = lb; if (b) b.value = oz; if (c) c.value = dr;
+    }
+  });
+  syncHistory(loaded);
+  sortAll();
+  if (focus) {
+    var el = document.getElementById(focus.id);
+    if (el) { el.value = focus.val; refocusing = true; el.focus(); refocusing = false; try { el.setSelectionRange(focus.s, focus.e); } catch (e) {} }
+  }
+}
+
+function viewMatch() {
+  var m = currentMatch();
+  if (!m) return viewNewMatch();
+  var st = m.status, present = m.present || [], excluded = m.excludedPegs || [];
+  var water = waterById(m.waterId);
+  var anglers = activeAnglers(), pegs = enabledPegs(water);
+  var availPegs = pegs.filter(function (p) { return excluded.indexOf(p.id) < 0; });
+  var dis = readOnly ? " disabled" : "";
+  var h = '<section class="station"><div class="match-title"><h2>' + esc(matchTitle(m)) + '</h2><span class="pill ' + esc(st) + '">' + (st === "setup" ? "Setting up" : "Pegs drawn") + "</span></div>" +
+    '<div class="muted">' + esc([m.venue, fmtDate(m.date)].filter(Boolean).join(" · ")) + "</div>" +
+    '<div class="row"><button class="btn danger' + (armed("cancel") ? " confirm" : "") + '" data-act="cancel-match"' + dis + ">" + (armed("cancel") ? "Tap again to delete this match" : "Delete match") + "</button></div></section>";
+
+  // 1. Who's fishing
+  var locked1 = st !== "setup";
+  h += '<section class="station' + (locked1 ? " locked" : "") + '"><div class="station-head"><span class="step">Step 1</span><h3>Who\'s fishing today</h3><span class="aside">' + present.length + " of " + anglers.length + " ticked</span></div>";
+  if (!anglers.length) h += '<div class="empty">No anglers yet. Add the first one below or on the Anglers tab.</div>';
+  else {
+    h += '<div class="chips">' + anglers.map(function (a) {
+      var on = present.indexOf(a.id) >= 0;
+      return '<label class="chip' + (on ? " on" : "") + '"><input type="checkbox" data-act="toggle-present" data-id="' + esc(a.id) + '"' + (on ? " checked" : "") + (locked1 || readOnly ? " disabled" : "") + ">" + esc(a.name) + "</label>";
+    }).join("") + "</div>";
+    if (!locked1) h += '<div class="row"><button class="linkbtn" data-act="all-present"' + dis + '>Tick everyone</button><button class="linkbtn" data-act="none-present"' + dis + ">Clear</button></div>";
+  }
+  if (!locked1) h += '<form class="row" data-form="quick-angler"><input type="text" id="quick-angler" placeholder="New angler\'s name" aria-label="New angler\'s name" style="flex:1 1 200px"' + dis + '><button class="btn"' + dis + ">Add and tick</button></form>";
+  else h += '<div class="small muted">Undo the draw to change who is fishing.</div>';
+  h += "</section>";
+
+  // 2. Pegs and draw
+  h += '<section class="station"><div class="station-head"><span class="step">Step 2</span><h3>Pegs and draw</h3><span class="aside">' + availPegs.length + " pegs for " + present.length + " anglers</span></div>";
+  if (st === "setup") {
+    if (!water) h += '<div class="empty">This match isn\'t linked to a water. Delete it and start again, choosing the water.</div>';
+    else if (!pegs.length) h += '<div class="empty">' + esc(water.name) + ' has no pegs in use. Set them on the Waters tab.</div>';
+    else {
+      h += '<div class="small muted">Tap a peg to leave it out of today\'s draw only (flooded, overgrown, being worked on). To take a peg out for good, use the Waters tab.</div>';
+      h += '<div class="chips">' + pegs.map(function (p) {
+        var off = excluded.indexOf(p.id) >= 0;
+        return '<button class="pegchip" data-act="toggle-peg-today" data-id="' + esc(p.id) + '" aria-pressed="' + (!off) + '" title="' + (off ? "Left out today" : "In the draw") + '"' + dis + '><span class="peg' + (off ? " off" : "") + '">' + esc(p.label) + "</span></button>";
+      }).join("") + "</div>";
+    }
+    var short = present.length > availPegs.length;
+    if (short) h += '<div class="banner warn">' + present.length + " anglers but only " + availPegs.length + " pegs in the draw. Add or re-enable " + (present.length - availPegs.length) + " more.</div>";
+    h += '<div class="row"><button class="btn primary big" data-act="draw"' + (short || !present.length || readOnly ? " disabled" : "") + ">Draw pegs for " + present.length + " angler" + (present.length === 1 ? "" : "s") + "</button></div>";
+  } else {
+    var res = (m.results || []).slice().sort(function (a, b) { return pegSort({ label: a.peg }, { label: b.peg }); });
+    var anyWeight = res.some(function (r) { return r.weightGrams != null || r.dnw; });
+    h += '<div class="draw-board">' + res.map(function (r, i) {
+      var rev = ui.revealIds && ui.revealIds === m.drawnAt;
+      return '<div class="draw-card' + (rev ? " reveal" : "") + '" style="animation-delay:' + (rev ? i * 70 : 0) + 'ms"><span class="peg">' + esc(r.peg) + '</span><span class="name">' + esc(r.anglerName) + "</span></div>";
+    }).join("") + "</div>";
+    h += '<div class="row"><button class="btn" data-act="copy-draw">Copy draw list</button>' +
+      (anyWeight ? '<span class="small muted">Weights have been entered, so the draw is locked.</span>' :
+        '<button class="btn danger' + (armed("redraw") ? " confirm" : "") + '" data-act="redraw"' + dis + ">" + (armed("redraw") ? "Tap again to draw again" : "Draw again") + "</button>" +
+        '<button class="btn' + (armed("undo") ? " confirm" : "") + '" data-act="undo-draw"' + dis + ">" + (armed("undo") ? "Tap again to undo" : "Undo draw") + "</button>") + "</div>";
+    if (m.drawnAt) h += '<div class="small muted">Drawn ' + esc(new Date(m.drawnAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })) + "</div>";
+  }
+  h += "</section>";
+
+  // 3. Weigh-in
+  if (st !== "setup") {
+    var rows = (m.results || []).slice().sort(function (a, b) { return pegSort({ label: a.peg }, { label: b.peg }); });
+    h += '<section class="station"><div class="station-head"><span class="step">Step 3</span><h3>Weigh-in</h3><span class="aside">' + rows.filter(function (r) { return r.weightGrams != null || r.dnw; }).length + " of " + rows.length + " done</span></div>";
+    h += '<div class="small muted">Enter each net in pounds, ounces and drams (16 drams to the ounce). Leave drams blank if you don\'t weigh to the dram. Tick DNW for anyone who didn\'t weigh. Saved as you type.</div>';
+    h += '<div class="table-wrap"><table class="weigh"><thead><tr><th>Peg</th><th>Angler</th><th>Weight</th><th>DNW</th></tr></thead><tbody>' + rows.map(function (r) {
+      var w = r.weightGrams != null ? fromGrams(r.weightGrams) : null;
+      var d = r.dnw || readOnly ? " disabled" : "";
+      return "<tr><td><span class=\"peg\">" + esc(r.peg) + "</span></td><td>" + esc(r.anglerName) + "</td><td style=\"white-space:nowrap\">" +
+        '<input type="text" class="wt" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" id="lb-' + esc(r.anglerId) + '" data-act="weight" data-id="' + esc(r.anglerId) + '" value="' + (w ? w.lb : "") + '" aria-label="' + esc(r.anglerName) + ' pounds"' + d + '><span class="unit">lb</span>' +
+        '<input type="text" class="wt sm" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" id="oz-' + esc(r.anglerId) + '" data-act="weight" data-id="' + esc(r.anglerId) + '" value="' + (w ? w.oz : "") + '" aria-label="' + esc(r.anglerName) + ' ounces"' + d + '><span class="unit">oz</span>' +
+        '<input type="text" class="wt sm" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" id="dr-' + esc(r.anglerId) + '" data-act="weight" data-id="' + esc(r.anglerId) + '" value="' + (w && w.dr ? w.dr : "") + '" aria-label="' + esc(r.anglerName) + ' drams"' + d + '><span class="unit">dr</span></td>' +
+        '<td><input type="checkbox" data-act="dnw" data-id="' + esc(r.anglerId) + '"' + (r.dnw ? " checked" : "") + (readOnly ? " disabled" : "") + ' aria-label="' + esc(r.anglerName) + ' did not weigh"></td></tr>';
+    }).join("") + "</tbody></table></div></section>";
+
+    // 4. Results
+    var missing = rows.filter(function (r) { return r.weightGrams == null && !r.dnw; }).length;
+    h += '<section class="station"><div class="station-head"><span class="step">Step 4</span><h3>Results</h3><span class="aside">Heaviest first</span></div>' + resultsTable(m);
+    h += '<div class="row"><button class="btn primary big' + (armed("finish") ? " confirm" : "") + '" data-act="finish"' + dis + ">" +
+      (armed("finish") ? (missing ? "Tap again: " + missing + " without a weight will be DNW" : "Tap again to finish") : "Finish match and save results") + "</button>" +
+      '<button class="btn" data-act="fb" data-id="' + esc(m.id) + '">Facebook post</button></div>';
+    if (ui.fbFor === m.id) h += fbBox(m);
+    h += "</section>";
+  }
+
+  // Final step: match timer
+  h += timerStation(m);
+  return h;
+}
+
+/* ---------- match timer ---------- */
+function hhmm(iso) { return new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); }
+function fmtLeft(ms) {
+  var t = Math.max(0, Math.ceil(ms / 1000)), h = Math.floor(t / 3600), mi = Math.floor(t % 3600 / 60), se = t % 60;
+  return (h ? h + ":" + String(mi).padStart(2, "0") : String(mi)) + ":" + String(se).padStart(2, "0");
+}
+function timerStation(m) {
+  var dis = readOnly ? " disabled" : "";
+  var mins = m.timerMinutes || 300;
+  var h = '<section class="station timer"><div class="station-head"><h3>Match timer</h3>';
+  if (!m.timerEnd) {
+    h += '<span class="aside">Not started</span></div>' +
+      '<div class="timer-set"><div class="field"><label for="t-h">Hours</label><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" id="t-h" value="' + Math.floor(mins / 60) + '"' + dis + '></div>' +
+      '<div class="field"><label for="t-m">Minutes</label><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" id="t-m" value="' + (mins % 60) + '"' + dis + '></div>' +
+      '<button class="btn primary" data-act="timer-start"' + dis + '>Start timer: all in now</button></div>' +
+      '<div class="small muted">Everyone with the app open sees the same countdown.</div>';
+  } else {
+    var left = new Date(m.timerEnd) - Date.now();
+    h += '<span class="aside">All in ' + esc(hhmm(m.timerStart)) + " · All out " + esc(hhmm(m.timerEnd)) + "</span></div>" +
+      '<div class="count' + (left <= 0 ? " done" : left <= 600000 ? " low" : "") + '" id="timer-count" role="timer">' + (left <= 0 ? "All out" : fmtLeft(left)) + "</div>" +
+      '<div class="row"><button class="btn' + (ui.sound ? " on" : "") + '" data-act="timer-sound">' + (ui.sound ? "Sound on" : "Turn on sound") + "</button>" +
+      '<button class="btn' + (ui.wake ? " on" : "") + '" data-act="timer-wake">' + (ui.wake ? "Screen stays on" : "Keep screen on") + "</button>" +
+      '<button class="btn danger' + (armed("timer-stop") ? " confirm" : "") + '" data-act="timer-stop"' + dis + ">" + (armed("timer-stop") ? "Tap again to clear" : "Clear timer") + "</button></div>" +
+      (left > 0 ? phoneAlarm(m) : "");
+  }
+  return h + "</section>";
+}
+function gcalStamp(d) { return new Date(d).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, ""); }
+function siriPhrase(m) { return "Set an alarm for " + hhmm(m.timerEnd) + " called All out"; }
+function phoneAlarm(m) {
+  var end = new Date(m.timerEnd), title = "ALL OUT: " + matchTitle(m);
+  var gcal = "https://calendar.google.com/calendar/render?action=TEMPLATE&text=" + encodeURIComponent(title) +
+    "&dates=" + gcalStamp(end) + "/" + gcalStamp(end.getTime() + 5 * 60000) + "&details=" + encodeURIComponent("All out at " + hhmm(m.timerEnd) + ". Set from the Fishing Match Manager app.");
+  return '<div class="banner" style="display:grid;gap:8px"><strong>Set a phone alarm too</strong>' +
+    '<span>This page can only sound while it is open with the screen on. A locked phone needs its own alarm for <strong>' + esc(hhmm(m.timerEnd)) + '</strong>.</span>' +
+    '<span>Quickest: hold the side button (or say "Hey Siri") and say <q>' + esc(siriPhrase(m)) + '</q>.</span>' +
+    '<div class="row"><button class="btn" data-act="copy-siri">Copy alarm wording</button>' +
+    '<a class="btn" href="' + esc(gcal) + '" target="_blank" rel="noopener">Add to Google Calendar</a></div></div>';
+}
+function ensureAudio() {
+  try { if (!ui.audio) ui.audio = new (window.AudioContext || window.webkitAudioContext)(); if (ui.audio.state === "suspended") ui.audio.resume(); return true; } catch (e) { return false; }
+}
+function beep(times, freq) {
+  if (!ui.sound || !ui.audio) return;
+  try {
+    var ctx = ui.audio, t0 = ctx.currentTime;
+    for (var i = 0; i < times; i++) {
+      var o = ctx.createOscillator(), g = ctx.createGain(), at = t0 + i * 0.5;
+      o.type = "square"; o.frequency.value = freq || 880;
+      g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.4, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.35);
+      o.connect(g); g.connect(ctx.destination); o.start(at); o.stop(at + 0.4);
+    }
+  } catch (e) {}
+}
+function buzz(pattern) { try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) {} }
+var wakeLock = null;
+function setWake(on) {
+  if (!on) { ui.wake = false; if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; } render(); return; }
+  if (!navigator.wakeLock) { toast("This browser can't keep the screen on. Turn off auto-lock in your phone settings instead."); return; }
+  navigator.wakeLock.request("screen").then(function (l) { wakeLock = l; ui.wake = true; l.addEventListener("release", function () { if (wakeLock === l) { wakeLock = null; } }); render(); },
+    function () { toast("The screen can't be kept on here. Turn off auto-lock in your phone settings instead."); });
+}
+document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible" && ui.wake && !wakeLock) setWake(true); tick(); });
+var alarmShown = {};
+function tick() {
+  var m = state.loaded.matches ? currentMatch() : null;
+  var el = document.getElementById("timer-count");
+  if (!m || !m.timerEnd) return;
+  var left = new Date(m.timerEnd) - Date.now();
+  if (el) { el.textContent = left <= 0 ? "All out" : fmtLeft(left); el.className = "count" + (left <= 0 ? " done" : left <= 600000 ? " low" : ""); }
+  var key = m.id + "|" + m.timerEnd;
+  if (left <= 300000 && left > 290000 && !alarmShown[key + "5"] && document.visibilityState === "visible") { alarmShown[key + "5"] = true; beep(2, 660); buzz([200, 100, 200]); toast("5 minutes left"); }
+  if (left <= 0 && !alarmShown[key] && document.visibilityState === "visible") {
+    alarmShown[key] = true;
+    var late = -left > 60000;
+    document.getElementById("allout-p").textContent = late ? "Time was up at " + hhmm(m.timerEnd) + "." : "Time's up. Stop fishing.";
+    document.getElementById("allout").hidden = false;
+    if (!late) { beep(8, 880); buzz([600, 200, 600, 200, 600]); ui.alarmLoop = setInterval(function () { beep(4, 880); }, 4000); setTimeout(function () { clearInterval(ui.alarmLoop); }, 30000); }
+  }
+}
+setInterval(tick, 500);
+document.getElementById("allout-ok").addEventListener("click", function () { document.getElementById("allout").hidden = true; clearInterval(ui.alarmLoop); });
+
+function viewNewMatch() {
+  var last = finishedMatches()[0];
+  var dis = readOnly ? " disabled" : "";
+  var waters = sortedWaters();
+  if (!waters.length) return '<section class="station"><div class="station-head"><h2>Start a match</h2></div><div class="empty">Add a water first (its name and number of pegs), then start a match there.</div><div><a class="btn primary" href="#waters">Add a water</a></div></section>';
+  var defWater = (last && waterById(last.waterId) ? last.waterId : waters[0].id);
+  var h = '<section class="station"><div class="station-head"><h2>Start a match</h2></div>' +
+    '<form data-form="new-match" class="grid-3">' +
+    '<div class="field"><label for="nm-date">Date</label><input type="date" id="nm-date" value="' + today() + '" required' + dis + "></div>" +
+    '<div class="field"><label for="nm-water">Water</label><select id="nm-water" required' + dis + '>' + waters.map(function (w) {
+      return '<option value="' + esc(w.id) + '"' + (w.id === defWater ? " selected" : "") + ">" + esc(w.name) + " (" + enabledPegs(w).length + " pegs)</option>";
+    }).join("") + "</select></div>" +
+    '<div class="field"><label for="nm-title">Match name (optional)</label><input type="text" id="nm-title" placeholder="e.g. Winter League Rd 3"' + dis + "></div>" +
+    '<div class="actions"><button class="btn primary"' + dis + ">Start match</button></div></form>" +
+    '<div class="small muted">' + activeAnglers().length + " anglers on the list. You'll tick who's fishing next.</div></section>";
+  if (last) h += '<section class="station"><div class="station-head"><span class="step">Last match</span><h3>' + esc(matchTitle(last)) + '</h3><span class="aside">' + esc(fmtDate(last.date)) + "</span></div>" + resultsTable(last, 5) + '<div><a class="linkbtn" href="#results">All results</a></div></section>';
+  return h;
+}
+
+function resultsTable(m, limit) {
+  var r = rank(m.results), rows = r.weighed;
+  if (!rows.length && !r.dnw.length) return '<div class="empty">No results yet.</div>';
+  var shown = limit ? rows.slice(0, limit) : rows;
+  var q = ui.tab === "results" ? ui.search.trim().toLowerCase() : "";
+  function nm(n) { if (!q) return esc(n); var i = n.toLowerCase().indexOf(q); return i < 0 ? esc(n) : esc(n.slice(0, i)) + "<mark>" + esc(n.slice(i, i + q.length)) + "</mark>" + esc(n.slice(i + q.length)); }
+  var h = '<div class="table-wrap"><table><thead><tr><th>Pos</th><th>Angler</th><th>Peg</th><th class="num">Weight</th></tr></thead><tbody>';
+  h += shown.map(function (o) {
+    return '<tr><td class="pos p' + o.place + '">' + (o.tied ? "=" : "") + ordinal(o.place) + "</td><td>" + nm(o.r.anglerName) + '</td><td><span class="peg">' + esc(o.r.peg) + '</span></td><td class="num weight">' + fmtWeight(o.r.weightGrams) + "</td></tr>";
+  }).join("");
+  if (!limit) h += r.dnw.map(function (x) { return '<tr class="dnw"><td>–</td><td>' + nm(x.anglerName) + '</td><td><span class="peg">' + esc(x.peg) + '</span></td><td class="num">' + (x.dnw ? "DNW" : "not weighed yet") + "</td></tr>"; }).join("");
+  h += "</tbody></table></div>";
+  if (limit && rows.length > limit) h += '<div class="small muted">+ ' + (rows.length - limit) + " more</div>";
+  return h;
+}
+
+function fbBox(m) {
+  return '<div class="field"><label for="fb-' + esc(m.id) + '">Facebook post</label><textarea class="fb" id="fb-' + esc(m.id) + '" readonly>' + esc(fbText(m)) + '</textarea></div><div class="row"><button class="btn primary" data-act="copy-fb" data-id="' + esc(m.id) + '">Copy text</button><span class="small muted">Paste it into a new Facebook post.</span></div>';
+}
+
+/* ---------- results PDF ---------- */
+var PDF_LIB = "/vendor/jspdf-4.2.1/jspdf.umd.min.js", pdfLibP = null;
+function loadPdfLib() {
+  if (window.jspdf) return Promise.resolve(window.jspdf);
+  if (!pdfLibP) pdfLibP = new Promise(function (ok, no) {
+    var sc = document.createElement("script"); sc.src = PDF_LIB; sc.async = true;
+    sc.onload = function () { window.jspdf ? ok(window.jspdf) : no(new Error("no jspdf")); };
+    sc.onerror = function () { pdfLibP = null; no(new Error("load failed")); };
+    document.head.appendChild(sc);
+  });
+  return pdfLibP;
+}
+function pdfName(m) { return ("results " + (m.date || "") + " " + (m.venue || m.title || "match")).trim().replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase() + ".pdf"; }
+function buildPdf(lib, m) {
+  var doc = new lib.jsPDF({ unit: "mm", format: "a4" });
+  var W = 210, L = 16, R = W - 16, y = 0, green = [44, 94, 59];
+  var club = (window.APP_BRAND && window.APP_BRAND.clubName) || "";
+  function header() {
+    doc.setFillColor(green[0], green[1], green[2]); doc.rect(0, 0, W, 22, "F");
+    doc.setTextColor(255, 255, 255); doc.setFont("helvetica", "bold"); doc.setFontSize(15);
+    doc.text(club || "Fishing Match Manager", L, 14);
+    doc.setFont("helvetica", "normal"); doc.setFontSize(10); doc.text("Match results", R, 14, { align: "right" });
+    doc.setTextColor(40, 40, 40); y = 34;
+  }
+  function footer(n, total) {
+    doc.setFontSize(8); doc.setTextColor(120, 120, 120);
+    doc.text("Fishing Match Manager · fishing-match-manager.web.app", L, 288);
+    doc.text("Page " + n + " of " + total, R, 288, { align: "right" });
+  }
+  header();
+  doc.setFont("helvetica", "bold"); doc.setFontSize(18);
+  doc.splitTextToSize(matchTitle(m), R - L).forEach(function (ln) { doc.text(ln, L, y); y += 8; });
+  doc.setFont("helvetica", "normal"); doc.setFontSize(11); doc.setTextColor(90, 90, 90);
+  var r = rank(m.results), total = (m.results || []).length;
+  doc.text([m.venue, fmtDate(m.date), total + " angler" + (total === 1 ? "" : "s")].filter(Boolean).join("  ·  "), L, y); y += 6;
+  if (r.weighed[0]) { doc.setTextColor(green[0], green[1], green[2]); doc.setFont("helvetica", "bold"); doc.text("Winner: " + r.weighed[0].r.anglerName + ", " + fmtWeight(r.weighed[0].r.weightGrams), L, y); y += 6; }
+  y += 4;
+  var cols = [L + 2, L + 22, R - 42, R - 2];
+  function thead() {
+    doc.setFillColor(238, 242, 238); doc.rect(L, y - 5, R - L, 8, "F");
+    doc.setFont("helvetica", "bold"); doc.setFontSize(10); doc.setTextColor(60, 60, 60);
+    doc.text("Pos", cols[0], y); doc.text("Angler", cols[1], y); doc.text("Peg", cols[2], y); doc.text("Weight", cols[3], y, { align: "right" });
+    y += 8;
+  }
+  thead();
+  var rows = r.weighed.map(function (o) { return [(o.tied ? "=" : "") + ordinal(o.place), o.r.anglerName, String(o.r.peg), fmtWeight(o.r.weightGrams), o.place]; })
+    .concat(r.dnw.map(function (x) { return ["–", x.anglerName, String(x.peg), x.dnw ? "DNW" : "Not weighed", 0]; }));
+  rows.forEach(function (row, i) {
+    if (y > 276) { doc.addPage(); header(); thead(); }
+    if (i % 2) { doc.setFillColor(248, 249, 248); doc.rect(L, y - 5, R - L, 7, "F"); }
+    doc.setFont("helvetica", row[4] === 1 ? "bold" : "normal"); doc.setFontSize(11); doc.setTextColor(40, 40, 40);
+    doc.text(row[0], cols[0], y); doc.text(doc.splitTextToSize(row[1], cols[2] - cols[1] - 4)[0], cols[1], y);
+    doc.text(row[2], cols[2], y); doc.text(row[3], cols[3], y, { align: "right" });
+    y += 7;
+  });
+  if (m.notes) {
+    y += 4; doc.setFont("helvetica", "normal"); doc.setFontSize(10); doc.setTextColor(80, 80, 80);
+    doc.splitTextToSize(m.notes, R - L).forEach(function (ln) { if (y > 280) { doc.addPage(); header(); } doc.text(ln, L, y); y += 5; });
+  }
+  var pages = doc.getNumberOfPages();
+  for (var p = 1; p <= pages; p++) { doc.setPage(p); footer(p, pages); }
+  return doc;
+}
+function matchPdf(m) {
+  toast("Making the PDF…");
+  loadPdfLib().then(function (lib) {
+    var doc = buildPdf(lib, m), name = pdfName(m);
+    var touch = window.matchMedia && matchMedia("(pointer: coarse)").matches;
+    if (touch && navigator.canShare && window.File) {
+      var file = new File([doc.output("blob")], name, { type: "application/pdf" });
+      if (navigator.canShare({ files: [file] })) {
+        return navigator.share({ files: [file], title: matchTitle(m) }).catch(function (e) { if (e && e.name !== "AbortError") doc.save(name); });
+      }
+    }
+    doc.save(name); toast("PDF downloaded");
+  }).catch(function () { toast("Couldn't make the PDF. Check your connection and try again."); });
+}
+
+/* ---------- angler import: "name, email" per line, from a pasted list or a CSV file ---------- */
+var EMAIL_RX = /^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/;
+function parseAnglerList(text) {
+  var out = [], seen = {};
+  String(text || "").split(/\r?\n/).forEach(function (line) {
+    var cells = line.split(/[,;\t]/).map(function (c) { return c.trim().replace(/^"|"$/g, "").trim(); }).filter(Boolean);
+    if (!cells.length) return;
+    if (line.indexOf("@") < 0 && /\bname\b/i.test(line) && /mail/i.test(line)) return; // a header row
+    var email = "", nameParts = [];
+    cells.forEach(function (c) { var m = c.match(/<?([^<>\s]+@[^<>\s]+)>?/); if (!email && m && EMAIL_RX.test(m[1])) { email = m[1].toLowerCase(); var rest = c.replace(m[0], "").trim(); if (rest) nameParts.push(rest); } else nameParts.push(c); });
+    var name = nameParts.join(" ").replace(/["']/g, function (q) { return q === "'" ? q : ""; }).replace(/\s+/g, " ").trim();
+    if (!name) return;
+    var key = name.toLowerCase(); if (seen[key]) return; seen[key] = 1;
+    out.push({ name: name, email: email });
+  });
+  return out;
+}
+function importAnglers(text) {
+  var rows = parseAnglerList(text);
+  if (!rows.length) { toast("No names found. Put one angler per line: name, email"); return; }
+  var added = 0, updated = 0, noEmail = 0, writes = [];
+  rows.forEach(function (r) {
+    if (!r.email) noEmail++;
+    var a = state.anglers.find(function (x) { return x.name.toLowerCase() === r.name.toLowerCase(); });
+    if (a) {
+      var c = window.FMM && FMM.contact(a.id);
+      if (r.email && window.FMM && (!c || c.email !== r.email)) { updated++; writes.push(FMM.setEmail(a.id, r.email)); }
+      if (a.active === false) writes.push(updDoc("anglers", a.id, { active: true }));
+    } else {
+      var id = newId("a"); added++;
+      writes.push(setDoc("anglers", id, { name: r.name, active: true, createdAt: new Date().toISOString() }).then(function () { if (r.email && window.FMM) return FMM.setEmail(id, r.email); }));
+    }
+  });
+  Promise.all(writes).then(function () {
+    ui.importOpen = false; render();
+    toast("Added " + added + " angler" + (added === 1 ? "" : "s") + (updated ? ", updated " + updated + " email" + (updated === 1 ? "" : "s") : "") + (noEmail ? ". " + noEmail + " had no email" : ""));
+  }, function () { toast("Some anglers weren't saved. Check your connection and try again."); });
+}
+function anglerInviteCell(a) {
+  if (!window.FMM || !FMM.isAdmin()) return "";
+  var c = FMM.contact(a.id) || {}, email = c.email || "";
+  var status = !email ? "" : FMM.joined(email) ? '<span class="pill finished">Joined</span>' :
+    c.invite ? '<span class="small muted">Invited ' + esc(fmtDate(String(c.invitedAt || "").slice(0, 10))) + '</span><button class="linkbtn" data-act="invite" data-id="' + esc(a.id) + '">Send again</button><button class="linkbtn" data-act="copy-invite" data-id="' + esc(a.id) + '">Copy link</button>' :
+    '<button class="btn sm" data-act="invite" data-id="' + esc(a.id) + '">Invite</button>';
+  return '<div class="angler-contact"><input type="email" id="em-' + esc(a.id) + '" data-act="angler-email" data-id="' + esc(a.id) + '" value="' + esc(email) + '" placeholder="Email (for an invite)" aria-label="' + esc(a.name) + ' email" autocomplete="off">' + status + "</div>";
+}
+
+function viewAnglers() {
+  var dis = readOnly ? " disabled" : "";
+  var counts = {};
+  finishedMatches().forEach(function (m) { (m.results || []).forEach(function (r) { counts[r.anglerId] = (counts[r.anglerId] || 0) + 1; }); });
+  var list = state.anglers.slice().sort(function (a, b) { return (a.active === false) - (b.active === false) || a.name.localeCompare(b.name); });
+  var h = '<section class="station"><div class="station-head"><h2>Anglers</h2><span class="aside">' + activeAnglers().length + " active</span></div>" +
+    '<form class="row" data-form="add-angler"><input type="text" id="add-angler" placeholder="Angler\'s name" aria-label="Angler\'s name" style="flex:1 1 220px"' + dis + ">" +
+    (window.FMM && FMM.isAdmin() ? '<input type="email" id="add-angler-email" placeholder="Email (optional)" aria-label="Angler\'s email" autocomplete="off" style="flex:1 1 220px"' + dis + ">" : "") +
+    '<button class="btn primary"' + dis + ">Add angler</button></form>";
+  if (window.FMM && FMM.isAdmin() && !readOnly) {
+    h += '<div class="row"><button class="linkbtn" data-act="import-toggle">' + (ui.importOpen ? "Hide import" : "Import a list of anglers") + "</button></div>";
+    if (ui.importOpen) h += '<div class="import-box"><div class="small muted">One angler per line: name, then email. You can paste from a spreadsheet, or choose a CSV file. Anglers already on the list keep their history and get the new email.</div>' +
+      '<textarea id="import-text" rows="6" placeholder="Dave Smith, dave@example.com&#10;Pete Jones, pete@example.com"></textarea>' +
+      '<div class="row"><button class="btn primary" data-act="import-run">Import</button><label class="btn">Choose CSV file<input type="file" id="import-csv" accept=".csv,.txt,text/csv,text/plain" hidden></label></div></div>';
+  }
+  if (!list.length) h += '<div class="empty">No anglers yet. Add your club members above.</div>';
+  h += '<div class="list">' + list.map(function (a) {
+    var off = a.active === false;
+    return '<div class="list-item' + (off ? " inactive" : "") + '"><input type="text" class="grow" id="nm-' + esc(a.id) + '" data-act="rename-angler" data-id="' + esc(a.id) + '" value="' + esc(a.name) + '" aria-label="Name"' + dis + ">" + anglerInviteCell(a) +
+      '<span class="small muted">' + (counts[a.id] || 0) + " match" + (counts[a.id] === 1 ? "" : "es") + "</span>" +
+      '<button class="linkbtn" data-act="toggle-angler" data-id="' + esc(a.id) + '"' + dis + ">" + (off ? "Make active" : "Make inactive") + "</button>" +
+      '<button class="linkbtn danger' + (armed("del-a-" + a.id) ? " confirm" : "") + '" data-act="del-angler" data-id="' + esc(a.id) + '"' + dis + ">" + (armed("del-a-" + a.id) ? "Tap again" : "Remove") + "</button></div>";
+  }).join("") + "</div>" +
+    '<div class="small muted">Inactive anglers stay in past results but aren\'t offered on match day. Removing an angler keeps their past results.</div></section>';
+  return h;
+}
+
+function viewWaters() {
+  var dis = readOnly ? " disabled" : "";
+  var waters = sortedWaters();
+  var h = '<section class="station"><div class="station-head"><h2>Waters</h2><span class="aside">Lakes and rivers the club fishes</span></div>' +
+    '<form class="grid-3" data-form="add-water"><div class="field"><label for="w-name">Name</label><input type="text" id="w-name" placeholder="e.g. Willmotts" required' + dis + '></div>' +
+    '<div class="field"><label for="w-max">Number of pegs</label><input type="number" id="w-max" min="1" max="500" step="1" inputmode="numeric" placeholder="e.g. 20" required' + dis + '></div>' +
+    '<div class="actions"><button class="btn primary"' + dis + '>Add water</button></div></form>';
+  if (!waters.length) h += '<div class="empty">No waters yet. Add your first lake or river above.</div>';
+  h += "</section>";
+  h += waters.map(function (w) {
+    var pegs = allPegs(w), off = w.disabledPegs || [], inUse = enabledPegs(w).length;
+    var used = state.matches.filter(function (m) { return m.waterId === w.id; }).length;
+    return '<section class="station"><div class="grid-3">' +
+      '<div class="field"><label for="wn-' + esc(w.id) + '">Name</label><input type="text" id="wn-' + esc(w.id) + '" data-act="rename-water" data-id="' + esc(w.id) + '" value="' + esc(w.name) + '"' + dis + '></div>' +
+      '<div class="field"><label for="wm-' + esc(w.id) + '">Number of pegs</label><input type="number" id="wm-' + esc(w.id) + '" min="1" max="500" step="1" inputmode="numeric" data-act="water-max" data-id="' + esc(w.id) + '" value="' + esc(w.maxPegs) + '"' + dis + '></div>' +
+      '<div class="actions"><button class="btn danger' + (armed("del-w-" + w.id) ? " confirm" : "") + '" data-act="del-water" data-id="' + esc(w.id) + '"' + dis + ">" + (armed("del-w-" + w.id) ? "Tap again to remove" : "Remove water") + "</button></div></div>" +
+      '<div class="small muted">' + inUse + " of " + pegs.length + " pegs in use · " + used + " match" + (used === 1 ? "" : "es") + ". Tap a peg to take it out of every draw here, and tap again to bring it back.</div>" +
+      '<div class="chips">' + pegs.map(function (p) {
+        var isOff = off.indexOf(p.id) >= 0;
+        return '<button class="pegchip" data-act="toggle-water-peg" data-water="' + esc(w.id) + '" data-id="' + esc(p.id) + '" aria-pressed="' + (!isOff) + '" title="' + (isOff ? "Disabled" : "In use") + '"' + dis + '><span class="peg' + (isOff ? " off" : "") + '">' + esc(p.label) + "</span></button>";
+      }).join("") + "</div></section>";
+  }).join("");
+  return h;
+}
+
+var mh = null, mhSig = "";
+function syncHistory(loaded) {
+  var host = document.getElementById("history-host");
+  var on = ui.tab === "results" && loaded && !!window.MatchHistory;
+  host.hidden = !on;
+  if (!on) return;
+  var list = finishedMatches();
+  var sig = JSON.stringify(list.map(function (m) { return [m.id, m.date, m.venue, m.title, m.notes, m.results]; }));
+  if (!mh) { mh = window.MatchHistory.render(document.getElementById("mh-root"), list, { unit: "lboz", onPdf: function (id) { var pm = matchById(id); if (pm) matchPdf(pm); } }); loadPdfLib().catch(function () {}); mhSig = sig; }
+  else if (sig !== mhSig) { mhSig = sig; mh.update(list); }
+}
+
+function viewResults() {
+  if (window.MatchHistory) return viewManage();
+  return viewResultsBasic();
+}
+
+function viewManage() {
+  var all = finishedMatches();
+  var dis = readOnly ? " disabled" : "";
+  var h = '<section class="station"><div class="station-head"><h2>Post or correct a match</h2><span class="aside">' + all.length + " finished</span></div>";
+  if (!all.length) h += '<div class="empty">Finished matches will appear here, ready to post to Facebook.</div>';
+  h += '<div class="list">' + all.map(function (m) {
+    var r = rank(m.results), win = r.weighed[0];
+    return '<div class="list-item" style="display:grid;gap:8px"><div class="row"><strong>' + esc(matchTitle(m)) + '</strong><span class="muted small">' + esc([m.venue, fmtDate(m.date)].filter(Boolean).join(" · ")) + "</span>" +
+      (win ? '<span class="muted small" style="margin-left:auto">Won by ' + esc(win.r.anglerName) + ", " + fmtWeight(win.r.weightGrams) + "</span>" : "") + "</div>" +
+      '<div class="row"><button class="btn" data-act="fb" data-id="' + esc(m.id) + '">' + (ui.fbFor === m.id ? "Hide Facebook post" : "Facebook post") + "</button>" +
+      '<button class="btn" data-act="pdf" data-id="' + esc(m.id) + '">PDF</button>' +
+      '<button class="btn' + (armed("reopen-" + m.id) ? " confirm" : "") + '" data-act="reopen" data-id="' + esc(m.id) + '"' + dis + ">" + (armed("reopen-" + m.id) ? "Tap again to reopen" : "Reopen to correct weights") + "</button>" +
+      '<button class="btn danger' + (armed("del-m-" + m.id) ? " confirm" : "") + '" data-act="del-match" data-id="' + esc(m.id) + '"' + dis + ">" + (armed("del-m-" + m.id) ? "Tap again to delete" : "Delete") + "</button></div>" +
+      (ui.fbFor === m.id ? fbBox(m) : "") + "</div>";
+  }).join("") + "</div></section>";
+  return h;
+}
+
+function viewResultsBasic() {
+  var q = ui.search.trim().toLowerCase();
+  var all = finishedMatches();
+  var list = all.filter(function (m) {
+    if (!q) return true;
+    if ([m.title, m.venue, m.date, fmtDate(m.date)].join(" ").toLowerCase().indexOf(q) >= 0) return true;
+    return (m.results || []).some(function (r) { return String(r.anglerName).toLowerCase().indexOf(q) >= 0; });
+  });
+  var h = '<section class="station"><div class="station-head"><h2>Results</h2><span class="aside">' + all.length + " match" + (all.length === 1 ? "" : "es") + "</span></div>" +
+    '<input type="search" id="search" placeholder="Search by angler, venue, match name or date (e.g. 2026-11)" value="' + esc(ui.search) + '" aria-label="Search results">';
+  if (!all.length) h += '<div class="empty">Finished matches will appear here.</div>';
+  else if (!list.length) h += '<div class="empty">No matches found for “' + esc(ui.search) + "”.</div>";
+  h += '<div class="list">' + list.map(function (m) {
+    var r = rank(m.results), win = r.weighed[0];
+    return '<details class="match" data-id="' + esc(m.id) + '"' + (ui.openMatch === m.id ? " open" : "") + "><summary><strong>" + esc(matchTitle(m)) + '</strong><span class="muted small">' + esc([m.venue, fmtDate(m.date)].filter(Boolean).join(" · ")) + "</span>" +
+      (win ? '<span class="winner">Won by ' + esc(win.r.anglerName) + ", " + fmtWeight(win.r.weightGrams) + "</span>" : "") + '</summary><div class="body">' + resultsTable(m) +
+      '<div class="row"><button class="btn" data-act="fb" data-id="' + esc(m.id) + '">Facebook post</button>' +
+      '<button class="btn" data-act="pdf" data-id="' + esc(m.id) + '">PDF</button>' +
+      '<button class="btn' + (armed("reopen-" + m.id) ? " confirm" : "") + '" data-act="reopen" data-id="' + esc(m.id) + '"' + (readOnly ? " disabled" : "") + ">" + (armed("reopen-" + m.id) ? "Tap again to reopen" : "Reopen to correct weights") + "</button>" +
+      '<button class="btn danger' + (armed("del-m-" + m.id) ? " confirm" : "") + '" data-act="del-match" data-id="' + esc(m.id) + '"' + (readOnly ? " disabled" : "") + ">" + (armed("del-m-" + m.id) ? "Tap again to delete" : "Delete") + "</button></div>" +
+      (ui.fbFor === m.id ? fbBox(m) : "") + "</div></details>";
+  }).join("") + "</div></section>";
+  return h;
+}
+
+/* ---------- actions ---------- */
+function matchById(id) { return state.matches.find(function (m) { return m.id === id; }); }
+function strip(m) { var o = Object.assign({}, m); delete o.id; return o; }
+
+function addAngler(name, tickInMatch, email) {
+  name = name.trim(); if (!name) return;
+  if (state.anglers.some(function (a) { return a.name.toLowerCase() === name.toLowerCase(); })) { toast(name + " is already on the list"); return; }
+  var id = newId("a");
+  setDoc("anglers", id, { name: name, active: true, createdAt: new Date().toISOString() }).then(function () {
+    var m = currentMatch();
+    if (tickInMatch && m && m.status === "setup") updDoc("matches", m.id, { present: (m.present || []).concat(id) });
+    if (email && window.FMM) FMM.setEmail(id, email).catch(function () { toast("Added " + name + ", but the email wasn't saved"); });
+    toast("Added " + name);
+  });
+}
+
+function doDraw(m) {
+  var present = (m.present || []).map(anglerById).filter(Boolean);
+  var excluded = m.excludedPegs || [];
+  var pegs = enabledPegs(waterById(m.waterId)).filter(function (p) { return excluded.indexOf(p.id) < 0; });
+  if (present.length > pegs.length) { toast("Not enough pegs"); return; }
+  var drawn = shuffle(pegs).slice(0, present.length);
+  var results = present.map(function (a, i) { return { anglerId: a.id, anglerName: a.name, peg: String(drawn[i].label), pegId: drawn[i].id, weightGrams: null, dnw: false }; });
+  var at = new Date().toISOString();
+  ui.revealIds = at;
+  setTimeout(function () { if (ui.revealIds === at) ui.revealIds = null; }, 1500);
+  updDoc("matches", m.id, { status: "drawn", drawnAt: at, results: results });
+}
+
+var weightTimers = {};
+function saveWeight(anglerId) {
+  clearTimeout(weightTimers[anglerId]);
+  weightTimers[anglerId] = setTimeout(function () {
+    var m = currentMatch(); if (!m) return;
+    var lbEl = document.getElementById("lb-" + anglerId), ozEl = document.getElementById("oz-" + anglerId), drEl = document.getElementById("dr-" + anglerId);
+    if (!lbEl || !ozEl || !drEl) return;
+    var lb = lbEl.value, oz = ozEl.value, dr = drEl.value;
+    if (Number(oz) > 15) { toast("Ounces go up to 15. Use pounds for anything bigger."); return; }
+    if (Number(dr) > 15) { toast("Drams go up to 15. Use ounces for anything bigger."); return; }
+    var g = (lb === "" && oz === "" && dr === "") ? null : toGrams(lb, oz, dr);
+    var results = (m.results || []).map(function (r) { return r.anglerId === anglerId ? Object.assign({}, r, { weightGrams: g }) : r; });
+    updDoc("matches", m.id, { results: results });
+  }, 600);
+}
+
+document.addEventListener("click", function (ev) {
+  var b = ev.target.closest("[data-act]"); if (!b || b.disabled) return;
+  var act = b.dataset.act, id = b.dataset.id, m = currentMatch();
+  if (b.tagName === "INPUT") return; // checkboxes handled on change
+  ev.preventDefault();
+  switch (act) {
+    case "all-present": updDoc("matches", m.id, { present: activeAnglers().map(function (a) { return a.id; }) }); break;
+    case "none-present": updDoc("matches", m.id, { present: [] }); break;
+    case "toggle-peg-today":
+      var ex = (m.excludedPegs || []).slice(), i = ex.indexOf(id);
+      if (i >= 0) ex.splice(i, 1); else ex.push(id);
+      updDoc("matches", m.id, { excludedPegs: ex }); break;
+    case "draw": doDraw(m); break;
+    case "timer-start":
+      var th = parseInt(document.getElementById("t-h").value, 10) || 0, tm = parseInt(document.getElementById("t-m").value, 10) || 0, total = th * 60 + tm;
+      if (total < 1 || total > 24 * 60) { toast("Enter a match length between 1 minute and 24 hours"); break; }
+      ui.sound = ensureAudio(); beep(1, 660);
+      var now = Date.now();
+      updDoc("matches", m.id, { timerMinutes: total, timerStart: new Date(now).toISOString(), timerEnd: new Date(now + total * 60000).toISOString() }).then(function () { toast("Timer started. All out at " + hhmm(new Date(now + total * 60000).toISOString())); });
+      break;
+    case "copy-siri": copyText(siriPhrase(m), "Copied. Paste it into a Siri or Google request."); break;
+    case "timer-sound": if (ui.sound) { ui.sound = false; } else { ui.sound = ensureAudio(); beep(1, 660); } render(); break;
+    case "timer-wake": setWake(!ui.wake); break;
+    case "timer-stop": if (!armed("timer-stop")) return arm("timer-stop"); ui.armed = null; updDoc("matches", m.id, { timerStart: null, timerEnd: null }); break;
+    case "redraw": if (!armed("redraw")) return arm("redraw"); ui.armed = null; doDraw(m); toast("Pegs drawn again"); break;
+    case "undo-draw": if (!armed("undo")) return arm("undo"); ui.armed = null; updDoc("matches", m.id, { status: "setup", results: [], drawnAt: null }); break;
+    case "copy-draw": copyText(drawText(m), "Draw list copied"); break;
+    case "cancel-match": if (!armed("cancel")) return arm("cancel"); ui.armed = null; delDoc("matches", m.id); toast("Match deleted"); break;
+    case "finish":
+      if (!armed("finish")) return arm("finish"); ui.armed = null;
+      var results = (m.results || []).map(function (r) { return r.weightGrams == null || r.dnw ? Object.assign({}, r, { dnw: true, weightGrams: 0 }) : r; });
+      updDoc("matches", m.id, { status: "finished", finishedAt: new Date().toISOString(), results: results }).then(function () { ui.openMatch = m.id; ui.fbFor = m.id; location.hash = "#results"; toast("Results saved"); });
+      break;
+    case "fb": ui.fbFor = ui.fbFor === id ? null : id; if (ui.tab === "results") ui.openMatch = id; render(); break;
+    case "import-toggle": ui.importOpen = !ui.importOpen; render(); break;
+    case "import-run": importAnglers((document.getElementById("import-text") || {}).value); break;
+    case "invite": var ia = anglerById(id); if (ia && window.FMM) FMM.invite(id, ia.name); break;
+    case "copy-invite": if (window.FMM) FMM.copyInvite(id); break;
+    case "pdf": var pm = matchById(id); if (pm) matchPdf(pm); break;
+    case "copy-fb": var mm = matchById(id); if (mm) copyText(fbText(mm), "Post copied. Paste it into Facebook."); break;
+    case "reopen":
+      if (!armed("reopen-" + id)) return arm("reopen-" + id); ui.armed = null;
+      if (currentMatch()) { toast("Finish or delete the match in progress first."); return; }
+      var rm = matchById(id);
+      updDoc("matches", id, { status: "drawn", createdAt: new Date().toISOString(), results: (rm.results || []).map(function (r) { return r.dnw ? Object.assign({}, r, { weightGrams: null }) : r; }) }).then(function () { location.hash = "#match"; });
+      break;
+    case "del-match": if (!armed("del-m-" + id)) return arm("del-m-" + id); ui.armed = null; delDoc("matches", id); toast("Match deleted"); break;
+    case "toggle-angler": var a = anglerById(id); updDoc("anglers", id, { active: a.active === false }); break;
+    case "del-angler": if (!armed("del-a-" + id)) return arm("del-a-" + id); ui.armed = null; delDoc("anglers", id); break;
+    case "toggle-water-peg":
+      var wt = waterById(b.dataset.water); if (!wt) break;
+      var offs = (wt.disabledPegs || []).slice(), k = offs.indexOf(id);
+      if (k >= 0) offs.splice(k, 1); else offs.push(id);
+      updDoc("waters", wt.id, { disabledPegs: offs }); break;
+    case "del-water":
+      if (!armed("del-w-" + id)) return arm("del-w-" + id); ui.armed = null;
+      var cm = currentMatch(); if (cm && cm.waterId === id) { toast("A match in progress uses this water. Finish or delete it first."); break; }
+      delDoc("waters", id); toast("Water removed. Past results keep their venue name."); break;
+  }
+});
+
+document.addEventListener("change", function (ev) {
+  var t = ev.target, act = t.dataset && t.dataset.act, m = currentMatch();
+  if (act === "toggle-present") {
+    var pr = (m.present || []).filter(function (x) { return x !== t.dataset.id; });
+    if (t.checked) pr.push(t.dataset.id);
+    updDoc("matches", m.id, { present: pr });
+  } else if (act === "dnw") {
+    var results = (m.results || []).map(function (r) { return r.anglerId === t.dataset.id ? Object.assign({}, r, { dnw: t.checked, weightGrams: t.checked ? null : r.weightGrams }) : r; });
+    updDoc("matches", m.id, { results: results });
+  } else if (act === "rename-water") {
+    var wn = waterById(t.dataset.id), nn = t.value.trim();
+    if (!wn || !nn || nn === wn.name) { if (wn) t.value = wn.name; return; }
+    updDoc("waters", wn.id, { name: nn }).then(function () { toast("Renamed. Past results keep the old name."); });
+  } else if (act === "water-max") {
+    var wx = waterById(t.dataset.id), mx = parseInt(t.value, 10);
+    if (!wx || !(mx >= 1 && mx <= 500)) { toast("Enter a number of pegs from 1 to 500"); if (wx) t.value = wx.maxPegs; return; }
+    if (mx !== wx.maxPegs) updDoc("waters", wx.id, { maxPegs: mx });
+  } else if (act === "angler-email") {
+    var em = t.value.trim().toLowerCase();
+    if (em && !EMAIL_RX.test(em)) { toast("That doesn't look like an email address"); return; }
+    var cur = (window.FMM && FMM.contact(t.dataset.id)) || {};
+    if (em !== (cur.email || "") && window.FMM) FMM.setEmail(t.dataset.id, em).then(function () { toast(em ? "Email saved" : "Email removed"); }, function () { toast("Couldn't save the email"); });
+  } else if (t.id === "import-csv" && t.files && t.files[0]) {
+    var rd = new FileReader(); rd.onload = function () { importAnglers(rd.result); }; rd.readAsText(t.files[0]); t.value = "";
+  } else if (act === "rename-angler") {
+    var name = t.value.trim(), a = anglerById(t.dataset.id);
+    if (!name || !a || name === a.name) { if (a) t.value = a.name; return; }
+    updDoc("anglers", a.id, { name: name }).then(function () { toast("Renamed. Past results keep the old name."); });
+  }
+});
+
+document.addEventListener("input", function (ev) {
+  var t = ev.target;
+  if (t.dataset && t.dataset.act === "weight") {
+    var clean = t.value.replace(/[^0-9]/g, ""); if (clean !== t.value) t.value = clean;
+    saveWeight(t.dataset.id);
+  }
+  if (t.id === "search") { ui.search = t.value; render(); }
+});
+
+// tapping a weight box selects what's in it, so typing replaces it rather than adding to it
+var refocusing = false;
+document.addEventListener("focusin", function (ev) {
+  var t = ev.target;
+  if (refocusing) return;
+  if (t.dataset && t.dataset.act === "weight" && t.value) setTimeout(function () { try { t.setSelectionRange(0, t.value.length); } catch (e) {} }, 0);
+});
+
+document.addEventListener("toggle", function (ev) {
+  if (ev.target.matches && ev.target.matches("details.match")) { if (ev.target.open) ui.openMatch = ev.target.dataset.id; else if (ui.openMatch === ev.target.dataset.id) ui.openMatch = null; }
+}, true);
+
+document.addEventListener("submit", function (ev) {
+  ev.preventDefault();
+  var f = ev.target.dataset.form;
+  if (readOnly) return;
+  if (f === "new-match") {
+    var id = newId("m"), wSel = waterById(document.getElementById("nm-water").value);
+    if (!wSel) { toast("Choose a water"); return; }
+    setDoc("matches", id, { date: document.getElementById("nm-date").value || today(), waterId: wSel.id, venue: wSel.name, title: document.getElementById("nm-title").value.trim(),
+      status: "setup", createdAt: new Date().toISOString(), present: [], excludedPegs: [], results: [] });
+  } else if (f === "quick-angler" || f === "add-angler") {
+    var inp = document.getElementById(f), emi = document.getElementById("add-angler-email"), emv = f === "add-angler" && emi ? emi.value.trim().toLowerCase() : "";
+    if (emv && !EMAIL_RX.test(emv)) { toast("That doesn't look like an email address"); return; }
+    addAngler(inp.value, f === "quick-angler", emv); inp.value = ""; if (emi) emi.value = "";
+  } else if (f === "add-water") {
+    var wname = document.getElementById("w-name").value.trim(), wmax = parseInt(document.getElementById("w-max").value, 10);
+    if (!wname) return;
+    if (!(wmax >= 1 && wmax <= 500)) { toast("Enter a number of pegs from 1 to 500"); return; }
+    if (state.waters.some(function (w) { return String(w.name).toLowerCase() === wname.toLowerCase(); })) { toast(wname + " is already on the list"); return; }
+    setDoc("waters", newId("w"), { name: wname, maxPegs: wmax, disabledPegs: [], createdAt: new Date().toISOString() }).then(function () { toast("Added " + wname); });
+  }
+});
+
+function route() { var h = (location.hash || "#match").slice(1); if (h === "pegs") h = "waters"; ui.tab = ["match", "anglers", "waters", "results"].indexOf(h) >= 0 ? h : "match"; ui.armed = null; render(); }
+window.addEventListener("hashchange", route);
+
+/* ---------- sortable results tables (click a column heading) ---------- */
+var sortState = {};
+var DESC_FIRST = /^(weight|total|average|best|wins|matches)$/i;
+function headCells(t) { return t.tHead && t.tHead.rows[0] ? Array.prototype.slice.call(t.tHead.rows[0].cells) : []; }
+function tableKey(t) { return headCells(t).map(function (c) { return c.textContent.trim(); }).join("|"); }
+function cellVal(td) {
+  var s = (td ? td.textContent : "").trim(), m;
+  if (!s || s === "–" || /^dnw$|not weighed/i.test(s)) return null;
+  if ((m = /^(?:(\d+)lb)?\s*(?:(\d+)oz)?\s*(?:(\d+)dr)?$/.exec(s)) && (m[1] || m[2] || m[3])) return ((+m[1] || 0) * 16 + (+m[2] || 0)) * 16 + (+m[3] || 0);
+  if ((m = /^(\d+(?:\.\d+)?)kg$/.exec(s))) return +m[1];
+  if ((m = /^=?(\d+)(st|nd|rd|th)$/.exec(s))) return +m[1];
+  if (/^-?\d+(\.\d+)?$/.test(s)) return +s;
+  return s.toLowerCase();
+}
+function sortTable(t) {
+  var heads = headCells(t), st = sortState[tableKey(t)];
+  heads.forEach(function (th, i) {
+    if (!th.classList.contains("sortable")) { th.classList.add("sortable"); th.tabIndex = 0; th.title = "Sort by " + th.textContent.trim(); }
+    if (st && st.col === i) th.setAttribute("aria-sort", st.dir > 0 ? "ascending" : "descending"); else th.removeAttribute("aria-sort");
+  });
+  if (!st || !t.tBodies[0]) return;
+  var body = t.tBodies[0], rows = Array.prototype.slice.call(body.rows);
+  var sorted = rows.map(function (r, i) { return { r: r, v: cellVal(r.cells[st.col]), i: i }; }).sort(function (a, b) {
+    if (a.v === null && b.v === null) return a.i - b.i;
+    if (a.v === null) return 1; if (b.v === null) return -1;   // DNW and blanks always last
+    var c = typeof a.v === "number" && typeof b.v === "number" ? a.v - b.v : String(a.v).localeCompare(String(b.v));
+    return c * st.dir || a.i - b.i;
+  }).map(function (x) { return x.r; });
+  if (sorted.some(function (r, i) { return r !== rows[i]; })) sorted.forEach(function (r) { body.appendChild(r); });
+}
+function sortAll() {
+  document.querySelectorAll("#main table:not(.weigh), #mh-root table").forEach(sortTable);
+}
+function onSortHead(th) {
+  var t = th.closest("table"); if (!t || t.classList.contains("weigh")) return;
+  var key = tableKey(t), col = th.cellIndex, label = th.textContent.trim(), st = sortState[key];
+  sortState[key] = st && st.col === col ? { col: col, dir: -st.dir } : { col: col, dir: DESC_FIRST.test(label) ? -1 : 1 };
+  sortAll();
+}
+document.addEventListener("click", function (ev) { var th = ev.target.closest && ev.target.closest("th.sortable"); if (th) onSortHead(th); });
+document.addEventListener("keydown", function (ev) { if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches && ev.target.matches("th.sortable")) { ev.preventDefault(); onSortHead(ev.target); } });
+var sortPending = false;
+new MutationObserver(function () { if (sortPending) return; sortPending = true; requestAnimationFrame(function () { sortPending = false; sortAll(); }); })
+  .observe(document.getElementById("mh-root"), { childList: true, subtree: true });
+
+/* ---------- start ---------- */
+function start(sharedDb) {
+  db = sharedDb || localDb(); shared = !!sharedDb;
+  ["anglers", "waters", "matches"].forEach(subscribe);
+  route();
+}
+/* ---------- Firebase: clubs, accounts, roles and time-up alerts ---------- */
+var CFG = window.MATCHDAY_CONFIG || {};
+var LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+var fs = null, auth = null, fns = null, me = null, isSuper = false;
+var clubCode = null, club = null, role = null; // role: "super" | "admin" | "user" | null (viewer)
+var members = [], allClubs = [];
+var acct = { panel: false, busy: false };
+var gate = { view: "signin", busy: false, msg: "", err: "" };
+var TOKEN_KEY = "mdm.pushToken", CLUB_KEY = "fmm.club";
+var CODE_RE = /^[A-Z0-9]{3,12}$/;
+readOnly = true; // until sign-in shows a club admin
+
+function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
+function isIos() { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); }
+function standalone() { return (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true; }
+function alertSupport() {
+  if (!CFG.vapidKey && !LOCAL) return "not-set-up";
+  if ("serviceWorker" in navigator && "Notification" in window && "PushManager" in window) return "ok";
+  return isIos() && !standalone() ? "ios-install" : "none";
+}
+function normCode(s) { return String(s || "").trim().toUpperCase().replace(/\s+/g, ""); }
+function joinToken() { var m = location.pathname.match(/^\/join\/([A-Za-z0-9]{20,40})\/?$/); return m ? m[1] : null; }
+function inviteUrl(id) { return location.origin + "/join/" + id; }
+function openClub(code) { lsSet(CLUB_KEY, code); location.href = "/"; }
+function clubRef(code) { return fs.collection("clubs").doc(code || clubCode); }
+function errText(e) {
+  var c = (e && e.code) || "";
+  var map = {
+    "auth/invalid-credential": "That email and password don't match.", "auth/wrong-password": "That email and password don't match.",
+    "auth/invalid-login-credentials": "That email and password don't match.",
+    "auth/user-not-found": "There's no account with that email.", "auth/invalid-email": "Enter a valid email address.",
+    "auth/missing-email": "Enter your email address.", "auth/missing-password": "Enter your password.",
+    "auth/email-already-in-use": "There's already an account with that email. Sign in instead.",
+    "auth/weak-password": "Use a password of at least 6 characters.", "auth/too-many-requests": "Too many tries. Wait a few minutes and try again.",
+    "auth/network-request-failed": "No connection. Check your signal and try again.",
+    "auth/operation-not-allowed": "Email sign-in isn't switched on for this app yet."
+  };
+  return map[c] || (e && e.message ? e.message.replace(/^Firebase:\s*/, "") : String(e));
+}
+
+/* The app writes through this wrapper, scoped to the current club. A write resolves once
+   Firestore has it locally, so the app keeps working with no signal on the bank. */
+function wrapDb(real, code) {
+  function late(p) {
+    p.catch(function (e) {
+      if (e && e.code === "permission-denied") { readOnly = true; render(); renderAcct(); toast("That change wasn't saved. Only club admins can make changes."); }
+    });
+    return Promise.race([p, new Promise(function (r) { setTimeout(r, 800); })]);
+  }
+  return {
+    collection: function (col) {
+      var c = real.collection("clubs").doc(code).collection(col);
+      return {
+        onSnapshot: function (a, b) { return c.onSnapshot({ includeMetadataChanges: true }, a, b); },
+        doc: function (id) {
+          var d = c.doc(id);
+          return {
+            set: function (v) { return late(d.set(v)); },
+            update: function (v) { return late(d.update(v)); },
+            delete: function () { return late(d.delete()); }
+          };
+        }
+      };
+    }
+  };
+}
+
+function boot() {
+  if (!window.firebase) { state.error = "The app couldn't load. Check your connection and reload."; render(); return; }
+  fetch("/__/firebase/init.json").then(function (r) { if (!r.ok) throw new Error("config " + r.status); return r.json(); })
+    .catch(function (e) { if (LOCAL) return { projectId: "demo-matchday", apiKey: "demo-key", authDomain: location.host }; throw e; })
+    .then(function (cfg) {
+      // Sign-in redirects work best when the auth helper is on the same site as the app.
+      if (/\.(web\.app|firebaseapp\.com)$/.test(location.hostname)) cfg.authDomain = location.hostname;
+      if (LOCAL && !cfg.apiKey) cfg.apiKey = "demo-key";
+      firebase.initializeApp(cfg);
+      fs = firebase.firestore();
+      fs.settings({ ignoreUndefinedProperties: true });
+      auth = firebase.auth();
+      fns = firebase.app().functions("europe-west2");
+      if (LOCAL) {
+        fs.useEmulator("127.0.0.1", 8080);
+        auth.useEmulator("http://127.0.0.1:9099", { disableWarnings: true });
+        fns.useEmulator("127.0.0.1", 5001);
+      }
+      return LOCAL ? null : fs.enablePersistence({ synchronizeTabs: true }).catch(function () {});
+    })
+    .then(function () {
+      auth.getRedirectResult().catch(function (e) { toast("Couldn't sign in (" + (e.code || e.message) + ")"); });
+      var first = true;
+      auth.onAuthStateChanged(function (u) {
+        var was = me && me.uid; me = u;
+        if (first) { first = false; resolveClub(); return; }
+        if ((u && u.uid) !== was) resolveClub();
+      });
+      if (firebase.messaging && firebase.messaging.isSupported && firebase.messaging.isSupported()) {
+        try { firebase.messaging().onMessage(function (p) { var n = (p && p.notification) || {}; toast((n.title || "Fishing Match Manager") + (n.body ? ": " + n.body : "")); }); } catch (e) {}
+      }
+    })
+    .catch(function (e) { state.error = "The app couldn't connect (" + (e.message || e) + "). Reload to try again."; render(); });
+}
+
+/* The Super User is the only account the database lets list every club. */
+function checkSuper() {
+  if (!me || !me.emailVerified) return Promise.resolve(false);
+  return fs.collection("clubs").limit(200).get().then(function (snap) {
+    allClubs = snap.docs.map(function (d) { var o = d.data(); o.code = d.id; return o; }).sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
+    return true;
+  }, function () { return false; });
+}
+
+/* Which club to show: your own club. The Super User can open any club. */
+var invite = null, inviteId = null;
+function resolveClub() {
+  var tok = joinToken();
+  if (tok) { resolveInvite(tok); return; }
+  var mine = me ? fs.collection("users").doc(me.uid).get().then(function (s) { return s.exists ? s.data().club : null; }, function () { return null; }) : Promise.resolve(null);
+  Promise.all([mine, checkSuper()]).then(function (r) {
+    var own = r[0]; isSuper = r[1];
+    if (!me) { showGate("signin"); return; }
+    if (isSuper) { showGate("super"); return; }
+    var code = own;
+    if (!code) { showGate("noclub"); return; }
+    if (clubCode && code !== clubCode) { location.href = "/"; return; }
+    return clubRef(code).get().then(function (s) {
+      if (!s.exists) { lsSet(CLUB_KEY, null); gate.err = "That club no longer exists."; showGate(isSuper ? "super" : "noclub"); return; }
+      enterClub(code, s.data());
+    });
+  }).catch(function (e) { gate.err = errText(e); showGate(me ? "noclub" : "signin"); });
+}
+function resolveInvite(tok) {
+  fs.collection("invites").doc(tok).get().then(function (s) {
+    if (!s.exists) { gate.err = "This invite has already been used or was cancelled. Sign in, or ask your club admin for a new invite."; history.replaceState(null, "", "/"); showGate("signin"); return; }
+    invite = s.data(); inviteId = tok;
+    if (me && String(me.email).toLowerCase() === invite.email) { acceptInvite(me, me.displayName); return; }
+    if (me) { gate.err = "This invite is for " + invite.email + ", but you're signed in as " + me.email + "."; }
+    showGate(me ? "wrongacct" : "invite");
+  }, function (e) { gate.err = errText(e); showGate("signin"); });
+}
+function acceptInvite(u, name) {
+  return gateBusy(joinClub(u, invite.club, name, inviteId).then(function () {
+    return fs.collection("invites").doc(inviteId).delete().catch(function () {});
+  }).then(function () { lsSet(CLUB_KEY, invite.club); toast("Welcome to " + invite.clubName + "!"); location.href = "/"; }));
+}
+
+var started = false, memberUnsub = null, membersUnsub = null;
+function enterClub(code, data) {
+  hideGate();
+  clubCode = code; club = data; lsSet(CLUB_KEY, code);
+  applyBrand();
+  if (!started) {
+    started = true;
+    start(wrapDb(fs, code));
+    clubRef(code).onSnapshot(function (s) { if (s.exists) { club = s.data(); applyBrand(); renderAcct(); } });
+  }
+  watchRole();
+  refreshToken();
+}
+
+function watchRole() {
+  if (memberUnsub) { memberUnsub(); memberUnsub = null; }
+  if (membersUnsub) { membersUnsub(); membersUnsub = null; }
+  role = null; members = [];
+  function done() {
+    readOnly = !(role === "super" || (role === "admin" && me && me.emailVerified));
+    if (role === "super" || role === "admin") { watchMembers(); watchContacts(); }
+    render(); renderAcct();
+  }
+  if (!me) { done(); return; }
+  if (isSuper) { role = "super"; done(); return; }
+  memberUnsub = clubRef().collection("members").doc(me.uid).onSnapshot(function (s) {
+    role = s.exists ? s.data().role : null; done();
+  }, function () { role = null; done(); });
+}
+function watchMembers() {
+  if (membersUnsub) return;
+  membersUnsub = clubRef().collection("members").onSnapshot(function (snap) {
+    members = snap.docs.map(function (d) { var o = d.data(); o.uid = d.id; return o; })
+      .sort(function (a, b) { return (a.role !== "admin") - (b.role !== "admin") || String(a.name || a.email).localeCompare(String(b.name || b.email)); });
+    renderAcct();
+  }, function () {});
+}
+
+/* ---------- anglers' emails and invites (admins only) ---------- */
+var contacts = {}, contactsUnsub = null;
+function watchContacts() {
+  if (contactsUnsub) return;
+  contactsUnsub = clubRef().collection("contacts").onSnapshot(function (snap) {
+    contacts = {}; snap.docs.forEach(function (d) { contacts[d.id] = d.data(); }); render();
+  }, function () {});
+}
+function randomId(n) {
+  var abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", out = "", b = new Uint8Array(n);
+  crypto.getRandomValues(b); for (var i = 0; i < n; i++) out += abc[b[i] % abc.length];
+  return out;
+}
+function setContact(anglerId, email) {
+  email = String(email || "").trim().toLowerCase();
+  var ref = clubRef().collection("contacts").doc(anglerId);
+  if (!email) return ref.delete();
+  var c = contacts[anglerId] || {};
+  var body = { email: email };
+  if (c.invite && c.email === email) { body.invite = c.invite; body.invitedAt = c.invitedAt; } // a changed email needs a new invite
+  return ref.set(body);
+}
+function inviteMail(to, name, link) {
+  var cn = (club && club.name) || "our club";
+  var subject = "Join " + cn + " on Fishing Match Manager";
+  var body = "Hi " + (name || "") + ",\n\nYou're invited to join " + cn + " on Fishing Match Manager. You'll be able to see the peg draw, live weigh-in, results and match history.\n\nCreate your account here:\n" + link + "\n\nThe link is just for you (" + to + ").\n\n" + cn;
+  return "mailto:" + encodeURIComponent(to) + "?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
+}
+function sendInvite(anglerId, name) {
+  var c = contacts[anglerId];
+  if (!c || !c.email) { toast("Add an email address first"); return; }
+  var id = randomId(24), now = new Date().toISOString();
+  var old = c.invite;
+  // Open the email straight away, while the tap still counts as the user's action.
+  location.href = inviteMail(c.email, name, inviteUrl(id));
+  fs.collection("invites").doc(id).set({ club: clubCode, clubName: (club && club.name) || "", email: c.email, createdAt: now, invitedBy: me ? me.uid : "" })
+    .then(function () { return clubRef().collection("contacts").doc(anglerId).set({ email: c.email, invite: id, invitedAt: now }); })
+    .then(function () { if (old) fs.collection("invites").doc(old).delete().catch(function () {}); })
+    .catch(function (e) { toast("Couldn't create the invite (" + (e.code || e.message) + ")"); });
+}
+function copyInvite(anglerId) {
+  var c = contacts[anglerId];
+  if (c && c.invite) copyText(inviteUrl(c.invite), "Invite link copied. It only works for " + c.email + ".");
+}
+window.FMM = {
+  isAdmin: function () { return role === "admin" || role === "super"; },
+  contact: function (id) { return contacts[id] || null; },
+  joined: function (email) { email = String(email || "").toLowerCase(); return !!email && members.some(function (m) { return m.email === email; }); },
+  setEmail: setContact,
+  invite: sendInvite,
+  copyInvite: copyInvite
+};
+
+function applyBrand() {
+  var name = (club && club.name) || "";
+  window.APP_BRAND = { clubName: name, clubCode: clubCode };
+  document.title = name ? name + " · Fishing Match Manager" : "Fishing Match Manager";
+}
+
+/* ---------- sign-in, sign-up and join ---------- */
+function googleSignIn() {
+  var p = new firebase.auth.GoogleAuthProvider();
+  p.setCustomParameters({ prompt: "select_account" });
+  var redirect = standalone() || /Android|iPhone|iPad|iPod/.test(navigator.userAgent);
+  (redirect ? auth.signInWithRedirect(p) : auth.signInWithPopup(p)).catch(function (e) {
+    if (e && e.code === "auth/popup-closed-by-user") return;
+    gate.err = errText(e); renderGate();
+  });
+}
+function val(id) { var el = document.getElementById(id); return el ? el.value.trim() : ""; }
+function gateBusy(p) {
+  gate.busy = true; gate.err = ""; renderGate();
+  return p.catch(function (e) { gate.err = errText(e); }).then(function () { gate.busy = false; if (gateShown()) renderGate(); });
+}
+function joinClub(u, code, name, inv) {
+  var mref = fs.collection("clubs").doc(code).collection("members").doc(u.uid);
+  return mref.get().then(function (s) { return s.exists; }, function () { return false; }).then(function (exists) {
+    if (exists) return;
+    return mref.set({ role: "user", email: String(u.email).toLowerCase(), name: name || u.displayName || "", joinedAt: new Date().toISOString(), invite: inv });
+  }).then(function () {
+    return fs.collection("users").doc(u.uid).set({ club: code, email: u.email, name: name || u.displayName || "" });
+  });
+}
+function doSignUp() {
+  var name = val("g-name"), pw = (document.getElementById("g-pw") || {}).value || "";
+  if (!name) { gate.err = "Enter your name."; renderGate(); return; }
+  gateBusy(auth.createUserWithEmailAndPassword(invite.email, pw).then(function (cred) {
+    var u = cred.user;
+    return u.updateProfile({ displayName: name }).then(function () {
+      u.sendEmailVerification().catch(function () {});
+      return acceptInvite(u, name);
+    });
+  }));
+}
+function doSignIn() {
+  var email = val("g-email"), pw = (document.getElementById("g-pw") || {}).value || "";
+  gateBusy(auth.signInWithEmailAndPassword(email, pw).then(function () {}));
+}
+function doForgot() {
+  var email = val("g-email");
+  gateBusy(auth.sendPasswordResetEmail(email).then(function () { gate.msg = "If there's an account for " + email + ", we've emailed it a link to set a new password."; gate.view = "signin"; }));
+}
+
+/* ---------- the sign-in screen ---------- */
+function gateShown() { return document.body.classList.contains("gated"); }
+function showGate(view) { gate.view = view || gate.view; document.body.classList.add("gated"); renderGate(); }
+function hideGate() { document.body.classList.remove("gated"); var g = document.getElementById("gate"); if (g) g.innerHTML = ""; }
+function renderGate() {
+  var g = document.getElementById("gate"); if (!g) return;
+  var v = gate.view, dis = gate.busy ? " disabled" : "", h = "";
+  h += '<div class="gate-card' + (v === "super" ? " wide" : "") + '"><div class="gate-brand"><img src="/icons/icon-192.png" alt="" width="40" height="40"><h1>Fishing Match Manager</h1></div>';
+  if (gate.msg) h += '<div class="banner">' + esc(gate.msg) + "</div>";
+  if (gate.err) h += '<div class="banner warn" role="alert">' + esc(gate.err) + "</div>";
+  var emailF = '<div class="field"><label for="g-email">Email</label><input type="email" id="g-email" autocomplete="email" required' + dis + "></div>";
+  var pwF = function (auto) { return '<div class="field"><label for="g-pw">Password</label><input type="password" id="g-pw" autocomplete="' + auto + '" minlength="6" required' + dis + "></div>"; };
+  if (v === "signin") {
+    h += '<form data-gate="signin" class="gate-form">' + emailF + pwF("current-password") +
+      '<button class="btn primary big"' + dis + ">" + (gate.busy ? "Signing in…" : "Sign in") + "</button></form>" +
+      '<div class="gate-links"><button class="linkbtn" data-gate-go="forgot">Forgot password?</button></div>' +
+      '<p class="small muted">New to your club\'s app? Ask your club admin to email you an invite.</p>';
+  } else if (v === "invite") {
+    h += "<p>You've been invited to join <b>" + esc(invite.clubName) + "</b>.</p>" +
+      '<form data-gate="signup" class="gate-form"><div class="field"><label for="g-name">Your name</label><input type="text" id="g-name" autocomplete="name" required' + dis + "></div>" +
+      '<div class="field"><label for="g-email">Email</label><input type="email" id="g-email" value="' + esc(invite.email) + '" readonly></div>' + pwF("new-password") +
+      '<button class="btn primary big"' + dis + ">" + (gate.busy ? "Creating…" : "Create account") + "</button></form>" +
+      '<div class="gate-links"><button class="linkbtn" data-gate-go="signin">I already have an account</button></div>';
+  } else if (v === "forgot") {
+    h += '<p class="muted">Enter your email and we\'ll send a link to set a new password.</p><form data-gate="forgot" class="gate-form">' + emailF +
+      '<button class="btn primary big"' + dis + '>Send link</button></form><div class="gate-links"><button class="linkbtn" data-gate-go="signin">Back to sign in</button></div>';
+  } else if (v === "noclub" || v === "wrongacct") {
+    if (v === "noclub" && me && !me.emailVerified) h += "<p>You're signed in as <b>" + esc(me.email) + "</b>. Please confirm your email address first: we'll email you a link. Open it, then come back and tap <b>I've confirmed it</b>.</p>" +
+      '<div class="gate-alt"><button class="btn primary" data-gate-act="verify"' + dis + '>Send confirmation email</button><button class="btn" data-gate-act="reload">I\'ve confirmed it</button></div>' +
+      '<div class="gate-links"><button class="linkbtn" data-gate-act="sign-out">Sign out</button></div>';
+    else if (v === "noclub") h += "<p>You're signed in as <b>" + esc(me && me.email) + "</b>, but this account isn't in a club yet. Ask your club admin to email you an invite, then open the link in it.</p>";
+    if (!(v === "noclub" && me && !me.emailVerified)) h += '<div class="gate-links"><button class="linkbtn" data-gate-act="sign-out">Sign out</button></div>';
+  } else if (v === "super") {
+    h += superConsole();
+  }
+  h += "</div>";
+  g.innerHTML = h;
+}
+document.addEventListener("submit", function (ev) {
+  var f = ev.target.closest && ev.target.closest("[data-gate]"); if (!f) return;
+  ev.preventDefault();
+  var k = f.getAttribute("data-gate");
+  if (k === "signin") doSignIn(); else if (k === "signup") doSignUp(); else if (k === "forgot") doForgot();
+});
+document.addEventListener("click", function (ev) {
+  var go = ev.target.closest && ev.target.closest("[data-gate-go]");
+  if (go) { ev.preventDefault(); gate.view = go.getAttribute("data-gate-go"); gate.err = ""; gate.msg = ""; renderGate(); return; }
+  var a = ev.target.closest && ev.target.closest("[data-gate-act]"); if (!a) return;
+  ev.preventDefault();
+  var k = a.getAttribute("data-gate-act");
+  if (k === "google") googleSignIn();
+  else if (k === "verify" && me) gateBusy(me.sendEmailVerification().then(function () { gate.msg = "Sent to " + me.email + ". Open the link in it, then tap I've confirmed it."; }));
+  else if (k === "reload" && me) me.reload().then(function () { return me.getIdToken(true); }).then(function () { location.reload(); });
+  else if (k === "sign-out") { lsSet(CLUB_KEY, null); auth.signOut().then(function () { location.href = "/"; }); }
+});
+
+/* ---------- Super User console: clubs and their admins (not the club screens) ---------- */
+var sup = { open: null, adding: false, busy: false, link: null, details: {}, admins: {}, hasLegacy: null };
+function loadClubs() {
+  return fs.collection("clubs").limit(500).get().then(function (snap) {
+    allClubs = snap.docs.map(function (d) { var o = d.data(); o.code = d.id; return o; }).sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
+  });
+}
+var adminsUnsub = null;
+function openSupClub(code) {
+  sup.open = sup.open === code ? null : code; sup.link = null;
+  if (adminsUnsub) { adminsUnsub(); adminsUnsub = null; }
+  if (sup.open) {
+    clubRef(code).collection("private").doc("details").get().then(function (d) { sup.details[code] = d.exists ? d.data() : {}; renderGate(); }, function () {});
+    adminsUnsub = clubRef(code).collection("members").where("role", "==", "admin").onSnapshot(function (snap) {
+      sup.admins[code] = snap.docs.map(function (d) { var o = d.data(); o.uid = d.id; return o; }).sort(function (a, b) { return String(a.name || a.email).localeCompare(String(b.name || b.email)); });
+      renderGate();
+    }, function () {});
+    if (sup.hasLegacy === null) fs.collection("matches").limit(1).get().then(function (q) { sup.hasLegacy = !q.empty; renderGate(); }, function () { sup.hasLegacy = false; });
+  }
+  renderGate();
+}
+function setupMail(n) {
+  var body = "Hi " + n.name + ",\n\nYou're an admin for " + n.club + " on Fishing Match Manager.\n\nSet your password here:\n" + n.link +
+    "\n\nThen sign in at " + location.origin + "/ with " + n.email + ". From the Anglers tab you can add your anglers and invite them.\n";
+  return "mailto:" + encodeURIComponent(n.email) + "?subject=" + encodeURIComponent("Your " + n.club + " admin account") + "&body=" + encodeURIComponent(body);
+}
+function linkBox(n) {
+  return '<div class="sup-link"><p><b>Send ' + esc(n.name) + " their link to set a password.</b> It works once and expires after about an hour, so send it now.</p>" +
+    '<div class="row"><a class="btn primary" href="' + esc(setupMail(n)) + '">Email it to ' + esc(n.name) + "</a>" +
+    '<button class="btn" type="button" data-sup="copy-link">Copy link</button><button class="linkbtn" type="button" data-sup="done-link">Done</button></div></div>';
+}
+function superConsole() {
+  var dis = sup.busy ? " disabled" : "", h = "";
+  h += '<div class="station-head"><h2>Clubs</h2><span class="aside">' + allClubs.length + " club" + (allClubs.length === 1 ? "" : "s") + " · Super User</span></div>";
+  if (sup.link && sup.link.isNewClub) h += linkBox(sup.link);
+  if (sup.adding) {
+    h += '<form data-sup-form="add-club" class="gate-form sup-box"><div class="station-head"><h3>Add New Club</h3></div>' +
+      '<div class="field"><label for="nc-name">Club name</label><input type="text" id="nc-name" required maxlength="80"' + dis + "></div>" +
+      '<div class="field"><label for="nc-addr">Address</label><textarea id="nc-addr" rows="3" maxlength="300"' + dis + "></textarea></div>" +
+      '<div class="field"><label for="nc-cname">Main contact</label><input type="text" id="nc-cname" required maxlength="80" autocomplete="off"' + dis + "></div>" +
+      '<div class="field"><label for="nc-cemail">Main contact\'s email</label><input type="email" id="nc-cemail" required autocomplete="off"' + dis + "></div>" +
+      '<p class="small muted">The main contact becomes the club\'s first admin. You\'ll get a link to send them to set their password.</p>' +
+      '<div class="row"><button class="btn primary"' + dis + ">" + (sup.busy ? "Adding…" : "Add club") + '</button><button class="btn" type="button" data-sup="cancel-add">Cancel</button></div></form>';
+  } else h += '<div class="row"><button class="btn primary" type="button" data-sup="start-add">Add New Club</button></div>';
+  if (!allClubs.length) h += '<p class="muted">No clubs yet.</p>';
+  h += '<div class="sup-list">' + allClubs.map(function (c) {
+    var open = sup.open === c.code, out = '<div class="sup-club' + (open ? " open" : "") + '"><button class="sup-head" type="button" data-sup="toggle" data-code="' + esc(c.code) + '" aria-expanded="' + open + '"><b>' + esc(c.name) + '</b><span class="muted small">' + esc(c.code) +
+      (c.createdAt && c.createdAt.toDate ? " · added " + esc(c.createdAt.toDate().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })) : "") + "</span></button>";
+    if (open) {
+      var d = sup.details[c.code] || {}, admins = sup.admins[c.code];
+      out += '<div class="sup-body">';
+      out += '<form data-sup-form="details" class="gate-form"><h3>Club details</h3>' +
+        '<div class="field"><label for="ed-name">Club name</label><input type="text" id="ed-name" maxlength="80" value="' + esc(c.name) + '"' + dis + "></div>" +
+        '<div class="field"><label for="ed-addr">Address</label><textarea id="ed-addr" rows="3" maxlength="300"' + dis + ">" + esc(d.address || "") + "</textarea></div>" +
+        '<div class="field"><label for="ed-cname">Main contact</label><input type="text" id="ed-cname" maxlength="80" value="' + esc(d.contactName || "") + '"' + dis + "></div>" +
+        '<div class="field"><label for="ed-cemail">Main contact\'s email</label><input type="email" id="ed-cemail" value="' + esc(d.contactEmail || "") + '"' + dis + "></div>" +
+        '<div class="row"><button class="btn"' + dis + ">Save details</button></div></form>";
+      out += "<h3>Admins</h3>";
+      if (sup.link && !sup.link.isNewClub && sup.link.code === c.code) out += linkBox(sup.link);
+      if (!admins) out += '<p class="muted small">Loading…</p>';
+      else if (!admins.length) out += '<p class="muted">No admins. Add one below.</p>';
+      else out += '<ul class="org-list">' + admins.map(function (a) {
+        var k = "unadmin-" + a.uid;
+        return "<li><span>" + esc(a.name || a.email) + ' <span class="muted small">' + esc(a.email) + "</span></span>" +
+          '<button class="btn sm danger' + (armed(k) ? " confirm" : "") + '" type="button" data-sup="unadmin" data-uid="' + esc(a.uid) + '"' + dis + ">" + (armed(k) ? "Tap again" : "Remove as admin") + "</button></li>";
+      }).join("") + "</ul>";
+      out += '<form data-sup-form="add-admin" class="row sup-add"><input type="text" id="aa-name" placeholder="Name" aria-label="New admin\'s name" maxlength="80" required' + dis + '>' +
+        '<input type="email" id="aa-email" placeholder="Email" aria-label="New admin\'s email" required autocomplete="off"' + dis + '><button class="btn"' + dis + ">" + (sup.busy ? "Adding…" : "Add admin") + "</button></form>";
+      out += '<p class="small muted">Removing an admin keeps them in the club as an ordinary member.</p>';
+      if (sup.hasLegacy) out += '<h3>Original data</h3><p class="small">Copy the anglers, waters and matches from before clubs existed into ' + esc(c.name) + '. Records with the same id are overwritten; the originals stay as they are.</p>' +
+        '<div class="row"><button class="btn' + (armed("legacy-" + c.code) ? " confirm" : "") + '" type="button" data-sup="legacy" data-code="' + esc(c.code) + '"' + dis + ">" + (armed("legacy-" + c.code) ? "Tap again to copy" : "Copy original data into this club") + "</button></div>";
+      out += "</div>";
+    }
+    return out + "</div>";
+  }).join("") + "</div>";
+  h += '<div class="gate-links"><span class="small muted">' + esc(me && me.email) + '</span><button class="linkbtn" data-gate-act="sign-out">Sign out</button></div>';
+  return h;
+}
+function supCall(fn, data) { sup.busy = true; renderGate(); return fns.httpsCallable(fn)(data).then(function (r) { return r.data || {}; }).finally(function () { sup.busy = false; renderGate(); }); }
+function addClub() {
+  var data = { name: val("nc-name"), address: val("nc-addr"), contactName: val("nc-cname"), contactEmail: val("nc-cemail").toLowerCase() };
+  supCall("createClub", data).then(function (r) {
+    sup.adding = false;
+    if (r.setupLink) sup.link = { isNewClub: true, code: r.code, club: data.name, name: data.contactName, email: data.contactEmail, link: r.setupLink };
+    else toast(data.name + " added. " + data.contactName + " already has an account, so they can sign in now.");
+    return loadClubs().then(function () { renderGate(); });
+  }).catch(function (e) { toast("Couldn't add the club: " + errText(e)); });
+}
+function addAdmin(code) {
+  var c = allClubs.find(function (x) { return x.code === code; }) || {};
+  var data = { code: code, name: val("aa-name"), email: val("aa-email").toLowerCase() };
+  supCall("addClubAdmin", data).then(function (r) {
+    if (r.setupLink) sup.link = { code: code, club: c.name, name: data.name, email: data.email, link: r.setupLink };
+    else toast(data.name + " is now an admin and can sign in with their existing password.");
+    renderGate();
+  }).catch(function (e) { toast("Couldn't add the admin: " + errText(e)); });
+}
+function saveDetails(code) {
+  var name = val("ed-name");
+  if (!name) { toast("Enter the club's name"); return; }
+  var det = { address: val("ed-addr"), contactName: val("ed-cname"), contactEmail: val("ed-cemail").toLowerCase() };
+  sup.busy = true; renderGate();
+  Promise.all([clubRef(code).update({ name: name }), clubRef(code).collection("private").doc("details").set(det)])
+    .then(function () { sup.details[code] = det; return loadClubs(); }).then(function () { toast("Saved"); }, function (e) { toast("Couldn't save (" + (e.code || e.message) + ")"); })
+    .then(function () { sup.busy = false; renderGate(); });
+}
+var LEGACY = ["anglers", "waters", "matches"];
+function copyLegacy(code) {
+  var got = {}, c = allClubs.find(function (x) { return x.code === code; }) || {};
+  sup.busy = true; renderGate();
+  Promise.all(LEGACY.map(function (col) { return fs.collection(col).get().then(function (s) { got[col] = s.docs; }); })).then(function () {
+    var writes = [];
+    LEGACY.forEach(function (col) { got[col].forEach(function (d) { writes.push([col, d.id, d.data()]); }); });
+    if (!writes.length) { toast("There's no original data to copy."); return; }
+    var chunks = []; for (var i = 0; i < writes.length; i += 400) chunks.push(writes.slice(i, i + 400));
+    return Promise.all(chunks.map(function (ch) { var b = fs.batch(); ch.forEach(function (w) { b.set(clubRef(code).collection(w[0]).doc(w[1]), w[2]); }); return b.commit(); }))
+      .then(function () { toast("Copied " + got.anglers.length + " anglers, " + got.waters.length + " waters and " + got.matches.length + " matches into " + c.name + ". The originals are untouched."); });
+  }).catch(function (e) { toast("Copy failed (" + (e.code || e.message) + ")"); }).then(function () { sup.busy = false; renderGate(); });
+}
+function armSup(k) { arm(k); renderGate(); setTimeout(renderGate, 4100); }
+document.addEventListener("click", function (ev) {
+  var b = ev.target.closest && ev.target.closest("[data-sup]"); if (!b) return;
+  ev.preventDefault();
+  var code = b.getAttribute("data-code"), uid = b.getAttribute("data-uid");
+  switch (b.getAttribute("data-sup")) {
+    case "start-add": sup.adding = true; sup.link = null; renderGate(); break;
+    case "cancel-add": sup.adding = false; renderGate(); break;
+    case "toggle": openSupClub(code); break;
+    case "copy-link": if (sup.link) copyText(sup.link.link, "Link copied"); break;
+    case "done-link": sup.link = null; renderGate(); break;
+    case "unadmin":
+      if (!armed("unadmin-" + uid)) return armSup("unadmin-" + uid); ui.armed = null;
+      clubRef(sup.open).collection("members").doc(uid).update({ role: "user" }).then(function () { toast("Removed as admin. They're still a member."); }, function (e) { toast("Couldn't change it (" + e.code + ")"); });
+      break;
+    case "legacy": if (!armed("legacy-" + code)) return armSup("legacy-" + code); ui.armed = null; copyLegacy(code); break;
+  }
+});
+document.addEventListener("submit", function (ev) {
+  var f = ev.target.closest && ev.target.closest("[data-sup-form]"); if (!f) return;
+  ev.preventDefault();
+  var k = f.getAttribute("data-sup-form");
+  if (k === "add-club") addClub(); else if (k === "add-admin") addAdmin(sup.open); else if (k === "details") saveDetails(sup.open);
+});
+
+/* ---------- club admins: members ---------- */
+function setRole(uid, r) { clubRef().collection("members").doc(uid).update({ role: r }).catch(function (e) { toast("Couldn't change it (" + e.code + ")"); }); }
+function removeMember(uid) { clubRef().collection("members").doc(uid).delete().catch(function (e) { toast("Couldn't remove (" + e.code + ")"); }); }
+
+/* ---------- time-up alerts (web push) ---------- */
+function swReg() { return navigator.serviceWorker.register("/firebase-messaging-sw.js"); }
+function saveToken(tok) {
+  var old = lsGet(TOKEN_KEY);
+  var plat = isIos() ? "ios" : /Android/.test(navigator.userAgent) ? "android" : "other";
+  var p = fs.collection("pushTokens").doc(tok).set({ token: tok, createdAt: new Date().toISOString(), platform: plat, club: clubCode });
+  if (old && old !== tok) fs.collection("pushTokens").doc(old).delete().catch(function () {});
+  lsSet(TOKEN_KEY, tok);
+  return p;
+}
+function enableAlerts() {
+  var sup = alertSupport();
+  if (sup !== "ok") { acct.panel = true; renderAcct(); return; }
+  acct.busy = true; renderAcct();
+  Notification.requestPermission().then(function (perm) {
+    if (perm !== "granted") throw new Error("blocked");
+    return swReg();
+  }).then(function (reg) {
+    return firebase.messaging().getToken({ vapidKey: CFG.vapidKey, serviceWorkerRegistration: reg });
+  }).then(function (tok) {
+    if (!tok) throw new Error("no token");
+    saveToken(tok).catch(function () {});
+    toast("Alerts on. This phone will be told at all out.");
+  }).catch(function (e) {
+    if (e && e.message === "blocked") toast("Notifications are blocked for Fishing Match Manager. Allow them in your phone's settings, then try again.");
+    else toast("Couldn't turn on alerts (" + (e.code || e.message || e) + ")");
+  }).then(function () { acct.busy = false; renderAcct(); });
+}
+function disableAlerts() {
+  var tok = lsGet(TOKEN_KEY);
+  lsSet(TOKEN_KEY, null);
+  if (tok) fs.collection("pushTokens").doc(tok).delete().catch(function () {});
+  try { firebase.messaging().deleteToken().catch(function () {}); } catch (e) {}
+  toast("Alerts off for this phone"); renderAcct();
+}
+function refreshToken() {
+  if (!clubCode || !lsGet(TOKEN_KEY) || alertSupport() !== "ok" || Notification.permission !== "granted") return;
+  swReg().then(function (reg) { return firebase.messaging().getToken({ vapidKey: CFG.vapidKey, serviceWorkerRegistration: reg }); })
+    .then(function (tok) { if (tok) saveToken(tok).catch(function () {}); }).catch(function () {});
+}
+function alertsOn() { return !!lsGet(TOKEN_KEY) && "Notification" in window && Notification.permission === "granted"; }
+
+/* ---------- backup and import (this club only) ---------- */
+var COLS = ["anglers", "waters", "matches"];
+function downloadBackup() {
+  var out = { club: clubCode };
+  COLS.forEach(function (c) { out[c] = {}; state[c].forEach(function (d) { var o = Object.assign({}, d); delete o.id; out[c][d.id] = o; }); });
+  var blob = new Blob([JSON.stringify(out, null, 1)], { type: "application/json" });
+  var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "fishing-match-manager-" + clubCode.toLowerCase() + "-backup-" + today() + ".json";
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+}
+function importFile(file) {
+  var rd = new FileReader();
+  rd.onload = function () {
+    var data; try { data = JSON.parse(rd.result); } catch (e) { toast("That file isn't a Fishing Match Manager backup"); return; }
+    var writes = [];
+    COLS.forEach(function (c) { var g = data[c] || {}; Object.keys(g).forEach(function (id) { if (/^[A-Za-z0-9_-]{1,100}$/.test(id) && g[id] && typeof g[id] === "object") writes.push([c, id, g[id]]); }); });
+    if (!writes.length) { toast("Nothing to import in that file"); return; }
+    var chunks = []; for (var i = 0; i < writes.length; i += 400) chunks.push(writes.slice(i, i + 400));
+    Promise.all(chunks.map(function (ch) { var b = fs.batch(); ch.forEach(function (w) { b.set(clubRef().collection(w[0]).doc(w[1]), w[2]); }); return b.commit(); }))
+      .then(function () { var n = {}; writes.forEach(function (w) { n[w[0]] = (n[w[0]] || 0) + 1; }); toast("Imported " + (n.anglers || 0) + " anglers, " + (n.waters || 0) + " waters, " + (n.matches || 0) + " matches"); },
+            function (e) { toast("Import failed (" + (e.code || e.message) + ")"); });
+  };
+  rd.readAsText(file);
+}
+
+/* ---------- account bar and club panel ---------- */
+var ROLE_NAME = { super: "Super User", admin: "Admin", user: "Member" };
+function renderAcct() {
+  var bar = document.getElementById("acct"), panel = document.getElementById("acct-panel");
+  if (!bar || !panel || !clubCode) return;
+  var sup = alertSupport(), on = alertsOn(), admin = role === "admin" || role === "super", h = "";
+  h += '<span class="who"><b>' + esc((club && club.name) || clubCode) + "</b>" + (me ? " · " + esc(me.displayName || me.email) + " · " + (ROLE_NAME[role] || "Viewer") : " · results") + "</span>";
+  if (on) h += '<button class="btn sm on" type="button" data-acct="alerts-off">Alerts on</button>';
+  else h += '<button class="btn sm" type="button" data-acct="alerts-on"' + (acct.busy ? " disabled" : "") + ">" + (acct.busy ? "Turning on…" : "Get time-up alerts") + "</button>";
+  h += '<button class="btn sm' + (acct.panel ? " on" : "") + '" type="button" data-acct="panel" aria-expanded="' + acct.panel + '">' + (role === "super" ? "Clubs" : admin ? "Club" : "Help") + "</button>";
+  h += me ? '<button class="btn sm" type="button" data-acct="sign-out">Sign out</button>' : '<button class="btn sm primary" type="button" data-acct="sign-in">Sign in</button>';
+  bar.innerHTML = h;
+
+  panel.hidden = !acct.panel;
+  if (!acct.panel) { panel.innerHTML = ""; return; }
+  var p = "";
+  if (me && !me.emailVerified && role === "admin") p += '<div class="banner warn">Confirm your email address to make changes. <button class="linkbtn" type="button" data-acct="verify">Send the email again</button></div>';
+  if (admin) {
+    p += '<section class="station"><div class="station-head"><h3>' + esc((club && club.name) || "") + '</h3><span class="aside">Club code <b>' + esc(clubCode) + "</b></span></div>" +
+      '<p>Invite anglers from the <a href="#anglers">Anglers</a> tab: add their email, then tap <b>Invite</b>. Only members can see the club\'s results.</p></section>';
+    p += '<section class="station"><div class="station-head"><h3>Members</h3><span class="aside">Admins can change anglers, waters and matches</span></div><ul class="org-list">' +
+      (members.length ? members.map(function (m) {
+        var self = me && m.uid === me.uid;
+        return "<li><span>" + esc(m.name || m.email) + ' <span class="muted small">' + esc(m.email) + "</span> · " + (m.role === "admin" ? "<b>Admin</b>" : "Member") + '</span><span class="row">' +
+          (self ? "" : '<button class="btn sm" type="button" data-acct="role" data-uid="' + esc(m.uid) + '" data-role="' + (m.role === "admin" ? "user" : "admin") + '">' + (m.role === "admin" ? "Make member" : "Make admin") + "</button>" +
+            '<button class="btn sm danger' + (armed("rm-" + m.uid) ? " confirm" : "") + '" type="button" data-acct="rm" data-uid="' + esc(m.uid) + '">' + (armed("rm-" + m.uid) ? "Tap again" : "Remove") + "</button>") + "</span></li>";
+      }).join("") : '<li class="muted">No members yet.</li>') + "</ul></section>";
+    p += '<section class="station"><div class="station-head"><h3>Backup</h3></div><div class="row"><button class="btn" type="button" data-acct="backup">Download backup</button>' +
+      '<label class="btn">Import backup<input type="file" accept="application/json,.json" id="import-file" hidden></label></div>' +
+      '<p class="muted">Import adds or replaces anglers, waters and matches with the same ids in this club. Nothing else is deleted.</p></section>';
+  }
+  p += '<section class="station"><div class="station-head"><h3>Time-up alerts</h3></div>';
+  if (sup === "ios-install") p += "<p>On iPhone, alerts only work from the Home Screen app (iOS 16.4 or later). Tap the Share button, choose <b>Add to Home Screen</b>, open Match Manager from your Home Screen, then tap <b>Get time-up alerts</b>.</p>";
+  else if (sup === "not-set-up") p += "<p>Alerts aren't set up on this site yet.</p>";
+  else if (sup === "none") p += "<p>This browser can't receive alerts. Try Chrome on Android, or the Home Screen app on iPhone.</p>";
+  else p += "<p>" + (on ? "This phone will get a notification at all out, even when locked." : "Tap <b>Get time-up alerts</b> and allow notifications. This phone will then be told at all out, even when locked.") +
+    " Silent mode or a Focus can still mute it, so set a phone alarm as well.</p>";
+  p += "</section>";
+  panel.innerHTML = p;
+}
+function armPanel(k) { arm(k); renderAcct(); setTimeout(renderAcct, 4100); }
+document.addEventListener("click", function (ev) {
+  var b = ev.target.closest && ev.target.closest("[data-acct]"); if (!b) return;
+  var uid = b.getAttribute("data-uid");
+  switch (b.getAttribute("data-acct")) {
+    case "sign-in": gate.view = "signin"; gate.err = ""; showGate(); break;
+    case "sign-out": auth.signOut().then(function () { location.href = "/"; }); break;
+    case "alerts-on": enableAlerts(); break;
+    case "alerts-off": disableAlerts(); break;
+    case "panel": acct.panel = !acct.panel; renderAcct(); break;
+    case "verify": if (me) me.sendEmailVerification().then(function () { toast("Sent. Open the link, then reload this page."); }, function (e) { toast(errText(e)); }); break;
+    case "role": setRole(uid, b.getAttribute("data-role")); break;
+    case "rm": if (!armed("rm-" + uid)) return armPanel("rm-" + uid); ui.armed = null; removeMember(uid); break;
+    case "backup": downloadBackup(); break;
+  }
+});
+document.addEventListener("change", function (ev) {
+  if (ev.target && ev.target.id === "import-file" && ev.target.files[0]) { importFile(ev.target.files[0]); ev.target.value = ""; }
+});
+boot();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,100 @@
+rules_version = '2';
+// Fishing Match Manager: many clubs, each in clubs/{code}.
+// - Private: only a club's members (and the Super User) can see its anglers, waters and results.
+// - Anglers join with an invite link their club admin emails them.
+// - Only that club's admins (and the Super User) can change them.
+// - Only the Super User creates clubs (the createClub function does it with the admin SDK).
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function verified() { return signedIn() && request.auth.token.email_verified == true; }
+    function email() { return request.auth.token.email.lower(); }
+    function isSuper() { return verified() && email() == 'mark.barefoot@gmail.com'; }
+    function memberPath(club) { return /databases/$(database)/documents/clubs/$(club)/members/$(request.auth.uid); }
+    function isAdmin(club) {
+      return isSuper() || (verified() && exists(memberPath(club)) && get(memberPath(club)).data.role == 'admin');
+    }
+
+    function isMember(club) { return isSuper() || (signedIn() && exists(memberPath(club))); }
+    function invitePath(id) { return /databases/$(database)/documents/invites/$(id); }
+
+    match /clubs/{club} {
+      allow get: if isMember(club);
+      allow list: if isSuper();
+      allow create, delete: if isSuper();
+      // A club admin can change the club's name and look, never its code.
+      allow update: if isSuper() || (isAdmin(club)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'branding']));
+
+      match /anglers/{id} { allow read: if isMember(club); allow write: if isAdmin(club); }
+      match /waters/{id}  { allow read: if isMember(club); allow write: if isAdmin(club); }
+      match /matches/{id} { allow read: if isMember(club); allow write: if isAdmin(club); }
+      match /private/{doc} { allow read, write: if isAdmin(club); }
+      // Anglers' email addresses and invite status. Admins only, so members can't see each other's emails.
+      match /contacts/{anglerId} {
+        allow read, delete: if isAdmin(club);
+        allow create, update: if isAdmin(club)
+          && request.resource.data.keys().hasOnly(['email', 'invite', 'invitedAt'])
+          && request.resource.data.email is string;
+      }
+
+      match /members/{uid} {
+        allow read: if (signedIn() && request.auth.uid == uid) || isAdmin(club);
+        // Joining: only yourself, only as a member, and only with an invite for this club and your email.
+        allow create: if signedIn() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['role', 'email', 'name', 'joinedAt', 'invite'])
+          && request.resource.data.role == 'user'
+          && request.resource.data.email == request.auth.token.email.lower()
+          && exists(invitePath(request.resource.data.invite))
+          && get(invitePath(request.resource.data.invite)).data.club == club
+          && get(invitePath(request.resource.data.invite)).data.email == request.auth.token.email.lower();
+        // Admins change roles; anyone can leave.
+        allow update: if isAdmin(club)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
+          && request.resource.data.role in ['admin', 'user'];
+        allow delete: if isAdmin(club) || (signedIn() && request.auth.uid == uid);
+      }
+    }
+
+    // An invite emailed by a club admin. Its id is long and random, and is the link's secret.
+    match /invites/{id} {
+      allow get: if true;
+      allow list: if isAdmin(resource.data.club);
+      allow create: if isAdmin(request.resource.data.club)
+        && id.size() >= 20
+        && request.resource.data.keys().hasOnly(['club', 'clubName', 'email', 'createdAt', 'invitedBy'])
+        && request.resource.data.email is string && request.resource.data.email == request.resource.data.email.lower();
+      allow delete: if isAdmin(resource.data.club)
+        || (signedIn() && request.auth.token.email.lower() == resource.data.email);
+    }
+
+    // Which club an account belongs to. Written after the member record.
+    match /users/{uid} {
+      allow read: if (signedIn() && request.auth.uid == uid) || isSuper();
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['club', 'email', 'name'])
+        && request.resource.data.club is string
+        && exists(/databases/$(database)/documents/clubs/$(request.resource.data.club)/members/$(uid));
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    // The single-club data from before clubs existed. Read-only, for the Super User,
+    // until it has been copied into the first club and checked.
+    match /anglers/{id} { allow read: if isSuper(); allow write: if false; }
+    match /waters/{id}  { allow read: if isSuper(); allow write: if false; }
+    match /matches/{id} { allow read: if isSuper(); allow write: if false; }
+    match /config/access { allow read: if isSuper(); allow write: if false; }
+
+    // A phone that opted in to time-up alerts for one club. Ids are the push token itself,
+    // so a phone can add or remove only the token it knows. Nobody can list them.
+    match /pushTokens/{token} {
+      allow create, update: if token.size() < 1024
+        && request.resource.data.keys().hasOnly(['token', 'createdAt', 'platform', 'club'])
+        && request.resource.data.token == token
+        && request.resource.data.club is string
+        && exists(/databases/$(database)/documents/clubs/$(request.resource.data.club));
+      allow delete: if true;
+      allow read: if false;
+    }
+  }
+}
