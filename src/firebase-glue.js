@@ -6,7 +6,8 @@ var clubCode = null, club = null, role = null; // role: "super" | "admin" | "mat
 var members = [], allClubs = [];
 var acct = { panel: false, busy: false };
 var gate = { view: "signin", busy: false, msg: "", err: "" };
-var TOKEN_KEY = "mdm.pushToken", CLUB_KEY = "fmm.club";
+var TOKEN_KEY = "mdm.pushToken", CLUB_KEY = "fmm.club", LINK_EMAIL = "fmm.linkEmail", LINK_NAME = "fmm.linkName";
+var linkHref = null; // an email sign-in link opened on a device that doesn't know the email yet
 var CODE_RE = /^[A-Z0-9]{3,12}$/;
 readOnly = true; // until sign-in shows a club admin
 
@@ -30,7 +31,9 @@ function errText(e) {
     "auth/invalid-credential": "That email and password don't match.", "auth/wrong-password": "That email and password don't match.",
     "auth/invalid-login-credentials": "That email and password don't match.",
     "auth/user-not-found": "There's no account with that email.", "auth/invalid-email": "Enter a valid email address.",
-    "auth/missing-email": "Enter your email address.", "auth/missing-password": "Enter your password.",
+    "auth/missing-email": "Enter your email address.",
+    "auth/operation-not-allowed": "Email-link sign-in isn't switched on yet. Ask the app's owner, or use a password.",
+    "auth/invalid-action-code": "That sign-in link has expired or was already used. Ask for a new one.", "auth/expired-action-code": "That sign-in link has expired. Ask for a new one.", "auth/missing-password": "Enter your password.",
     "auth/email-already-in-use": "There's already an account with that email. Sign in instead.",
     "auth/weak-password": "Use a password of at least 6 characters.", "auth/too-many-requests": "Too many tries. Wait a few minutes and try again.",
     "auth/network-request-failed": "No connection. Check your signal and try again.",
@@ -86,6 +89,7 @@ function boot() {
       }
       return LOCAL ? null : fs.enablePersistence({ synchronizeTabs: true }).catch(function () {});
     })
+    .then(function () { return finishLink(); })
     .then(function () {
       auth.getRedirectResult().catch(function (e) { toast("Couldn't sign in (" + (e.code || e.message) + ")"); });
       var first = true;
@@ -133,7 +137,7 @@ function resolveInvite(tok) {
   fs.collection("invites").doc(tok).get().then(function (s) {
     if (!s.exists) { gate.err = "This invite has already been used or was cancelled. Sign in, or ask your club admin for a new invite."; history.replaceState(null, "", "/"); showGate("signin"); return; }
     invite = s.data(); inviteId = tok;
-    if (me && String(me.email).toLowerCase() === invite.email) { acceptInvite(me, me.displayName); return; }
+    if (me && String(me.email).toLowerCase() === invite.email) { acceptInvite(me, me.displayName || lsGet(LINK_NAME)); return; }
     if (me) { gate.err = "This invite is for " + invite.email + ", but you're signed in as " + me.email + "."; }
     showGate(me ? "wrongacct" : "invite");
   }, function (e) { gate.err = errText(e); showGate("signin"); });
@@ -353,6 +357,28 @@ function joinClub(u, code, name, inv) {
     return fs.collection("users").doc(u.uid).set({ club: code, email: u.email, name: name || u.displayName || "" });
   });
 }
+/* ---------- sign in with an emailed link (no password) ---------- */
+function linkSettings() { return { url: location.origin + (inviteId ? "/join/" + inviteId : "/"), handleCodeInApp: true }; }
+function sendLink(email, name) {
+  email = String(email || "").trim().toLowerCase();
+  if (!email) { gate.err = "Enter your email address."; renderGate(); return; }
+  lsSet(LINK_EMAIL, email); if (name) lsSet(LINK_NAME, name);
+  gateBusy(auth.sendSignInLinkToEmail(email, linkSettings()).then(function () {
+    gate.msg = "We've emailed a sign-in link to " + email + ". Open it on this phone to sign in. It can take a minute or two, so check your spam folder too.";
+  }));
+}
+function cleanLinkUrl() { history.replaceState(null, "", location.pathname); }
+function finishLink(email) {
+  var href = linkHref || location.href;
+  if (!auth.isSignInWithEmailLink(href)) return Promise.resolve();
+  email = email || lsGet(LINK_EMAIL);
+  if (!email) { linkHref = href; cleanLinkUrl(); return Promise.resolve(); } // ask for the email on the sign-in screen
+  return auth.signInWithEmailLink(email, href).then(function (cred) {
+    linkHref = null; cleanLinkUrl(); lsSet(LINK_EMAIL, null);
+    var name = lsGet(LINK_NAME); lsSet(LINK_NAME, null);
+    if (name && cred.user && !cred.user.displayName) return cred.user.updateProfile({ displayName: name }).catch(function () {});
+  }, function (e) { linkHref = null; cleanLinkUrl(); gate.err = errText(e); });
+}
 function doSignUp() {
   var name = val("g-name"), pw = (document.getElementById("g-pw") || {}).value || "";
   if (!name) { gate.err = "Enter your name."; renderGate(); return; }
@@ -385,16 +411,21 @@ function renderGate() {
   if (gate.err) h += '<div class="banner warn" role="alert">' + esc(gate.err) + "</div>";
   var emailF = '<div class="field"><label for="g-email">Email</label><input type="email" id="g-email" autocomplete="email" required' + dis + "></div>";
   var pwF = function (auto) { return '<div class="field"><label for="g-pw">Password</label><input type="password" id="g-pw" autocomplete="' + auto + '" minlength="6" required' + dis + "></div>"; };
-  if (v === "signin") {
+  if (v === "signin" && linkHref) {
+    h += "<p>To finish signing in, enter the email address the link was sent to.</p>" +
+      '<form data-gate="link-finish" class="gate-form">' + emailF + '<button class="btn primary big"' + dis + ">" + (gate.busy ? "Signing in…" : "Sign in") + "</button></form>";
+  } else if (v === "signin") {
     h += '<form data-gate="signin" class="gate-form">' + emailF + pwF("current-password") +
       '<button class="btn primary big"' + dis + ">" + (gate.busy ? "Signing in…" : "Sign in") + "</button></form>" +
+      '<div class="gate-alt"><button class="btn" type="button" data-gate-act="send-link"' + dis + '>Email me a sign-in link instead</button></div>' +
       '<div class="gate-links"><button class="linkbtn" data-gate-go="forgot">Forgot password?</button></div>' +
-      '<p class="small muted">New to your club\'s app? Ask your club admin to email you an invite.</p>';
+      '<p class="small muted">New to your club\'s app? Ask your club admin to email you an invite. <button class="linkbtn" type="button" data-howto>How to join</button></p>';
   } else if (v === "invite") {
     h += "<p>You've been invited to join <b>" + esc(invite.clubName) + "</b>.</p>" +
       '<form data-gate="signup" class="gate-form"><div class="field"><label for="g-name">Your name</label><input type="text" id="g-name" autocomplete="name" required' + dis + "></div>" +
       '<div class="field"><label for="g-email">Email</label><input type="email" id="g-email" value="' + esc(invite.email) + '" readonly></div>' + pwF("new-password") +
       '<button class="btn primary big"' + dis + ">" + (gate.busy ? "Creating…" : "Create account") + "</button></form>" +
+      '<div class="gate-alt"><button class="btn" type="button" data-gate-act="join-link"' + dis + ">Join without a password: email me a link</button></div>" +
       '<div class="gate-links"><button class="linkbtn" data-gate-go="signin">I already have an account</button></div>';
   } else if (v === "forgot") {
     h += '<p class="muted">Enter your email and we\'ll send a link to set a new password.</p><form data-gate="forgot" class="gate-form">' + emailF +
@@ -416,6 +447,7 @@ document.addEventListener("submit", function (ev) {
   ev.preventDefault();
   var k = f.getAttribute("data-gate");
   if (k === "signin") doSignIn(); else if (k === "signup") doSignUp(); else if (k === "forgot") doForgot();
+  else if (k === "link-finish") { var em = val("g-email"); gateBusy(finishLink(em).then(function () { if (auth.currentUser) resolveClub(); })); }
 });
 document.addEventListener("click", function (ev) {
   var go = ev.target.closest && ev.target.closest("[data-gate-go]");
@@ -424,6 +456,8 @@ document.addEventListener("click", function (ev) {
   ev.preventDefault();
   var k = a.getAttribute("data-gate-act");
   if (k === "google") googleSignIn();
+  else if (k === "send-link") sendLink(val("g-email"));
+  else if (k === "join-link") { var nm = val("g-name"); if (!nm) { gate.err = "Enter your name."; renderGate(); return; } sendLink(invite.email, nm); }
   else if (k === "verify" && me) gateBusy(me.sendEmailVerification().then(function () { gate.msg = "Sent to " + me.email + ". Open the link in it, then tap I've confirmed it."; }));
   else if (k === "reload" && me) me.reload().then(function () { return me.getIdToken(true); }).then(function () { location.reload(); });
   else if (k === "sign-out") { lsSet(CLUB_KEY, null); auth.signOut().then(function () { location.href = "/"; }); }
@@ -507,7 +541,7 @@ function superConsole() {
     }
     return out + "</div>";
   }).join("") + "</div>";
-  h += '<div class="gate-links"><span class="small muted">' + esc(me && me.email) + '</span><button class="linkbtn" data-gate-act="sign-out">Sign out</button></div>';
+  h += '<div class="gate-links"><span class="small muted">' + esc(me && me.email) + '</span><span class="row"><button class="linkbtn" type="button" data-howto>How to</button><button class="linkbtn" data-gate-act="sign-out">Sign out</button></span></div>';
   return h;
 }
 function supCall(fn, data) { sup.busy = true; renderGate(); return fns.httpsCallable(fn)(data).then(function (r) { return r.data || {}; }).finally(function () { sup.busy = false; renderGate(); }); }
@@ -701,6 +735,7 @@ function renderAcct() {
   if (on) h += '<button class="btn sm on" type="button" data-acct="alerts-off">Alerts on</button>';
   else h += '<button class="btn sm" type="button" data-acct="alerts-on"' + (acct.busy ? " disabled" : "") + ">" + (acct.busy ? "Turning on…" : "Get time-up alerts") + "</button>";
   h += '<button class="btn sm' + (acct.panel ? " on" : "") + '" type="button" data-acct="panel" aria-expanded="' + acct.panel + '">' + (role === "super" ? "Clubs" : admin ? "Club" : "Help") + "</button>";
+  h += '<button class="btn sm" type="button" data-howto>How to</button>';
   h += me ? '<button class="btn sm" type="button" data-acct="sign-out">Sign out</button>' : '<button class="btn sm primary" type="button" data-acct="sign-in">Sign in</button>';
   bar.innerHTML = h;
 
@@ -757,3 +792,52 @@ document.addEventListener("change", function (ev) {
   if (ev.target && ev.target.id === "import-file" && ev.target.files[0]) { importFile(ev.target.files[0]); ev.target.value = ""; }
 });
 boot();
+
+/* ---------- How to: a guide for each role ---------- */
+var HOWTO = [
+  { id: "member", title: "Anglers (members)", body:
+    "<h4>Joining your club</h4><ol><li>Your club admin adds your email and taps <b>Invite</b>. You get an email with a personal link.</li>" +
+    "<li>Open the link, enter your name, then either <b>create a password</b> or tap <b>Join without a password: email me a link</b> and open the link we send you.</li></ol>" +
+    "<p>The invite only works for the email it was sent to, and only once. You can't sign up without one: only the anglers your club names can get in.</p>" +
+    "<h4>Signing in later</h4><p>Use your email and password, or tap <b>Email me a sign-in link instead</b>. Open the link on the same phone. If you open it somewhere else, it asks for your email first.</p>" +
+    "<h4>What you can see</h4><p>The <b>Results</b> tab: every finished match for your club, searchable, with a PDF of each. You can't change anything.</p>" +
+    "<h4>Time-up alerts</h4><p>Tap <b>Get time-up alerts</b> and allow notifications. On iPhone, first add the app to your Home Screen (Share, then Add to Home Screen) and open it from there.</p>" },
+  { id: "match", title: "Match Admins", body:
+    "<p>Match Admins run match day and look after the anglers list. They can't change waters and pegs, branding or members.</p>" +
+    "<h4>Running a match</h4><ol><li><b>Match day</b>: choose the water and date, then tick who's fishing. Leave out any pegs you don't want in this match.</li>" +
+    "<li>Tap <b>Draw pegs for …</b> to give each angler a random peg.</li><li>At the bottom of the page, tap <b>Start timer: all in now</b>. Phones with alerts on are told at all out.</li>" +
+    "<li>Enter each weight in <b>lb, oz and dr</b>, or tick DNW for anyone who didn't weigh.</li><li>Tap <b>Finish match and save results</b>. The results appear in weight order.</li></ol>" +
+    "<h4>Results</h4><p>Each finished match has a <b>PDF</b> button and a ready-made <b>Facebook post</b> to copy. If a weight was wrong, tap <b>Reopen to correct weights</b>.</p>" +
+    "<h4>Anglers</h4><p>Add anglers with their email and contact number, then tap <b>Invite</b> to email them their link from your own email app. " +
+    "<b>Import a list of anglers</b> takes one per line: name, email, number (paste from a spreadsheet or choose a CSV file).</p>" },
+  { id: "admin", title: "Club Admins", body:
+    "<p>Club Admins can do everything a Match Admin can, plus the club's set-up.</p>" +
+    "<h4>Waters and pegs</h4><p>On <b>Waters</b>, add each lake or river with its number of pegs. Tap a peg to take it out of every draw there, and tap again to bring it back.</p>" +
+    "<h4>Members and roles</h4><p>Tap <b>Club</b>, then use the dropdown beside each member: <b>Member</b> (results only), <b>Match Admin</b> or <b>Club Admin</b>. Remove takes them out of the club.</p>" +
+    "<h4>Branding</h4><p>Under <b>Club</b>, <b>Club branding</b> sets the club name, logo and colour. Everyone in the club sees it in the top bar, the buttons and the results PDF.</p>" +
+    "<h4>Backup</h4><p><b>Download backup</b> saves the club's anglers, waters and matches to a file.</p>" },
+  { id: "super", title: "Super User", body:
+    "<p>The Super User sees the <b>Clubs</b> list, not the club screens.</p>" +
+    "<h4>Adding a club</h4><ol><li>Tap <b>Add New Club</b> and enter the club name, address, main contact and their email.</li>" +
+    "<li>The main contact becomes the club's first Club Admin. Tap <b>Email it to…</b> (or Copy link) to send them their set-password link. It expires after about an hour.</li></ol>" +
+    "<h4>Looking after a club</h4><p>Tap a club to edit its details, add more admins, <b>Send email/link</b> to an admin who needs to sign in again, remove an admin (they stay a member), and set its <b>branding</b> (upload a logo or paste its web address, and pick a colour).</p>" }
+];
+function howtoOrder() {
+  var first = role === "super" || isSuper ? "super" : role === "admin" ? "admin" : role === "match" ? "match" : "member";
+  return [first];
+}
+function openHowto() {
+  var el = document.getElementById("howto");
+  if (!el) { el = document.createElement("div"); el.id = "howto"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", "How to"); document.body.appendChild(el); }
+  var open = howtoOrder()[0];
+  el.innerHTML = '<div class="howto-card"><div class="station-head"><h2>How to use Fishing Match Manager</h2><button class="btn sm" type="button" data-howto-close>Close</button></div>' +
+    HOWTO.map(function (s) { return "<details" + (s.id === open ? " open" : "") + "><summary>" + s.title + "</summary><div class=\"howto-body\">" + s.body + "</div></details>"; }).join("") + "</div>";
+  el.hidden = false; document.body.classList.add("howto-open");
+}
+function closeHowto() { var el = document.getElementById("howto"); if (el) el.hidden = true; document.body.classList.remove("howto-open"); }
+document.addEventListener("click", function (ev) {
+  if (ev.target.closest && ev.target.closest("[data-howto]")) { ev.preventDefault(); openHowto(); return; }
+  if (ev.target.closest && ev.target.closest("[data-howto-close]")) { ev.preventDefault(); closeHowto(); return; }
+  if (ev.target && ev.target.id === "howto") closeHowto();
+});
+document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") closeHowto(); });
