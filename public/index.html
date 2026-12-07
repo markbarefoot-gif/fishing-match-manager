@@ -1632,6 +1632,7 @@ var members = [], allClubs = [];
 var acct = { panel: false, busy: false };
 var gate = { view: "signin", busy: false, msg: "", err: "" };
 var TOKEN_KEY = "mdm.pushToken", CLUB_KEY = "fmm.club", LINK_EMAIL = "fmm.linkEmail", LINK_NAME = "fmm.linkName";
+var EMAIL_LINK = false; // "Email me a sign-in link": set true once Email link sign-in is switched on in Firebase Auth
 var linkHref = null; // an email sign-in link opened on a device that doesn't know the email yet
 var CODE_RE = /^[A-Z0-9]{3,12}$/;
 readOnly = true; // until sign-in shows a club admin
@@ -2042,7 +2043,7 @@ function renderGate() {
   } else if (v === "signin") {
     h += '<form data-gate="signin" class="gate-form">' + emailF + pwF("current-password") +
       '<button class="btn primary big"' + dis + ">" + (gate.busy ? "Signing in…" : "Sign in") + "</button></form>" +
-      '<div class="gate-alt"><button class="btn" type="button" data-gate-act="send-link"' + dis + '>Email me a sign-in link instead</button></div>' +
+      (EMAIL_LINK ? '<div class="gate-alt"><button class="btn" type="button" data-gate-act="send-link"' + dis + '>Email me a sign-in link instead</button></div>' : "") +
       '<div class="gate-links"><button class="linkbtn" data-gate-go="forgot">Forgot password?</button></div>' +
       '<p class="small muted">New to your club\'s app? Ask your club admin to email you an invite. <button class="linkbtn" type="button" data-howto>How to join</button></p>';
   } else if (v === "invite") {
@@ -2050,7 +2051,7 @@ function renderGate() {
       '<form data-gate="signup" class="gate-form"><div class="field"><label for="g-name">Your name</label><input type="text" id="g-name" autocomplete="name" required' + dis + "></div>" +
       '<div class="field"><label for="g-email">Email</label><input type="email" id="g-email" value="' + esc(invite.email) + '" readonly></div>' + pwF("new-password") +
       '<button class="btn primary big"' + dis + ">" + (gate.busy ? "Creating…" : "Create account") + "</button></form>" +
-      '<div class="gate-alt"><button class="btn" type="button" data-gate-act="join-link"' + dis + ">Join without a password: email me a link</button></div>" +
+      (EMAIL_LINK ? '<div class="gate-alt"><button class="btn" type="button" data-gate-act="join-link"' + dis + ">Join without a password: email me a link</button></div>" : "") +
       '<div class="gate-links"><button class="linkbtn" data-gate-go="signin">I already have an account</button></div>';
   } else if (v === "forgot") {
     h += '<p class="muted">Enter your email and we\'ll send a link to set a new password.</p><form data-gate="forgot" class="gate-form">' + emailF +
@@ -2422,9 +2423,9 @@ boot();
 var HOWTO = [
   { id: "member", title: "Anglers (members)", body:
     "<h4>Joining your club</h4><ol><li>Your club admin adds your email and taps <b>Invite</b>. You get an email with a personal link.</li>" +
-    "<li>Open the link, enter your name, then either <b>create a password</b> or tap <b>Join without a password: email me a link</b> and open the link we send you.</li></ol>" +
+    "<li>Open the link, enter your name, then " + (EMAIL_LINK ? "either <b>create a password</b> or tap <b>Join without a password: email me a link</b> and open the link we send you." : "choose a password and tap <b>Create account</b>.") + "</li></ol>" +
     "<p>The invite only works for the email it was sent to, and only once. You can't sign up without one: only the anglers your club names can get in.</p>" +
-    "<h4>Signing in later</h4><p>Use your email and password, or tap <b>Email me a sign-in link instead</b>. Open the link on the same phone. If you open it somewhere else, it asks for your email first.</p>" +
+    "<h4>Signing in later</h4><p>Use your email and password." + (EMAIL_LINK ? " Or tap <b>Email me a sign-in link instead</b> and open the link on the same phone. If you open it somewhere else, it asks for your email first." : " Forgotten it? Tap <b>Forgot password?</b> and we'll email you a link to set a new one.") + "</p>" +
     "<h4>What you can see</h4><p>The <b>Results</b> tab: every finished match for your club, searchable, with a PDF of each. You can't change anything.</p>" +
     "<h4>Time-up alerts</h4><p>Tap <b>Get time-up alerts</b> and allow notifications. On iPhone, first add the app to your Home Screen (Share, then Add to Home Screen) and open it from there.</p>" },
   { id: "match", title: "Match Admins", body:
