@@ -363,12 +363,12 @@ function openSupClub(code) {
   renderGate();
 }
 function setupMail(n) {
-  var body = "Hi " + n.name + ",\n\nYou're an admin for " + n.club + " on Fishing Match Manager.\n\nSet your password here:\n" + n.link +
+  var body = "Hi " + (n.name || "there") + ",\n\nYou're an admin for " + n.club + " on Fishing Match Manager.\n\n" + (n.reset ? "Set a new password here (it works once, within about an hour):\n" : "Set your password here:\n") + n.link +
     "\n\nThen sign in at " + location.origin + "/ with " + n.email + ". From the Anglers tab you can add your anglers and invite them.\n";
   return "mailto:" + encodeURIComponent(n.email) + "?subject=" + encodeURIComponent("Your " + n.club + " admin account") + "&body=" + encodeURIComponent(body);
 }
 function linkBox(n) {
-  return '<div class="sup-link"><p><b>Send ' + esc(n.name) + " their link to set a password.</b> It works once and expires after about an hour, so send it now.</p>" +
+  return '<div class="sup-link"><p><b>Send ' + esc(n.name) + " their link to " + (n.reset ? "sign in" : "set a password") + ".</b> " + (n.reset ? "It lets them set a new password, then sign in. " : "") + "It works once and expires after about an hour, so send it now.</p>" +
     '<div class="row"><a class="btn primary" href="' + esc(setupMail(n)) + '">Email it to ' + esc(n.name) + "</a>" +
     '<button class="btn" type="button" data-sup="copy-link">Copy link</button><button class="linkbtn" type="button" data-sup="done-link">Done</button></div></div>';
 }
@@ -397,7 +397,8 @@ function superConsole() {
         '<div class="field"><label for="ed-addr">Address</label><textarea id="ed-addr" rows="3" maxlength="300"' + dis + ">" + esc(d.address || "") + "</textarea></div>" +
         '<div class="field"><label for="ed-cname">Main contact</label><input type="text" id="ed-cname" maxlength="80" value="' + esc(d.contactName || "") + '"' + dis + "></div>" +
         '<div class="field"><label for="ed-cemail">Main contact\'s email</label><input type="email" id="ed-cemail" value="' + esc(d.contactEmail || "") + '"' + dis + "></div>" +
-        '<div class="row"><button class="btn"' + dis + ">Save details</button></div></form>";
+        '<div class="row"><button class="btn"' + dis + ">Save details</button>" +
+        (d.contactEmail ? '<button class="btn" type="button" data-sup="send-link" data-email="' + esc(d.contactEmail) + '" data-name="' + esc(d.contactName || "") + '"' + dis + ">Send email/link to " + esc(d.contactName || d.contactEmail) + "</button>" : "") + "</div></form>";
       out += "<h3>Admins</h3>";
       if (sup.link && !sup.link.isNewClub && sup.link.code === c.code) out += linkBox(sup.link);
       if (!admins) out += '<p class="muted small">Loading…</p>';
@@ -405,7 +406,8 @@ function superConsole() {
       else out += '<ul class="org-list">' + admins.map(function (a) {
         var k = "unadmin-" + a.uid;
         return "<li><span>" + esc(a.name || a.email) + ' <span class="muted small">' + esc(a.email) + "</span></span>" +
-          '<button class="btn sm danger' + (armed(k) ? " confirm" : "") + '" type="button" data-sup="unadmin" data-uid="' + esc(a.uid) + '"' + dis + ">" + (armed(k) ? "Tap again" : "Remove as admin") + "</button></li>";
+          '<span class="row"><button class="btn sm" type="button" data-sup="send-link" data-email="' + esc(a.email) + '" data-name="' + esc(a.name || "") + '"' + dis + ">Send email/link</button>" +
+          '<button class="btn sm danger' + (armed(k) ? " confirm" : "") + '" type="button" data-sup="unadmin" data-uid="' + esc(a.uid) + '"' + dis + ">" + (armed(k) ? "Tap again" : "Remove as admin") + "</button></span></li>";
       }).join("") + "</ul>";
       out += '<form data-sup-form="add-admin" class="row sup-add"><input type="text" id="aa-name" placeholder="Name" aria-label="New admin\'s name" maxlength="80" required' + dis + '>' +
         '<input type="email" id="aa-email" placeholder="Email" aria-label="New admin\'s email" required autocomplete="off"' + dis + '><button class="btn"' + dis + ">" + (sup.busy ? "Adding…" : "Add admin") + "</button></form>";
@@ -437,6 +439,13 @@ function addAdmin(code) {
     else toast(data.name + " is now an admin and can sign in with their existing password.");
     renderGate();
   }).catch(function (e) { toast("Couldn't add the admin: " + errText(e)); });
+}
+function sendAdminLink(code, email, name) {
+  var c = allClubs.find(function (x) { return x.code === code; }) || {};
+  supCall("adminLink", { code: code, email: email }).then(function (r) {
+    sup.link = { code: code, club: c.name, name: name || r.name || email, email: email, link: r.link, reset: true };
+    renderGate();
+  }).catch(function (e) { toast("Couldn't make the link: " + errText(e)); });
 }
 function saveDetails(code) {
   var name = val("ed-name");
@@ -471,6 +480,7 @@ document.addEventListener("click", function (ev) {
     case "toggle": openSupClub(code); break;
     case "copy-link": if (sup.link) copyText(sup.link.link, "Link copied"); break;
     case "done-link": sup.link = null; renderGate(); break;
+    case "send-link": sendAdminLink(sup.open, b.getAttribute("data-email"), b.getAttribute("data-name")); break;
     case "unadmin":
       if (!armed("unadmin-" + uid)) return armSup("unadmin-" + uid); ui.armed = null;
       clubRef(sup.open).collection("members").doc(uid).update({ role: "user" }).then(function () { toast("Removed as admin. They're still a member."); }, function (e) { toast("Couldn't change it (" + e.code + ")"); });

@@ -192,3 +192,20 @@ exports.addClubAdmin = onCall(async (req) => {
   logger.info("Club admin added", { code, admin: user.uid, existed });
   return { uid: user.uid, existed, hasPassword, setupLink };
 });
+
+// The Super User gets a fresh set-password link for one of a club's admins, to email them.
+// It works whether or not they already have a password (it lets them set a new one).
+exports.adminLink = onCall(async (req) => {
+  const t = req.auth && req.auth.token;
+  if (!isSuper(t)) throw new HttpsError("permission-denied", "Only the Super User can send admin links.");
+  const d = req.data || {};
+  const code = clean(d.code, 12).toUpperCase(), email = clean(d.email, 200).toLowerCase();
+  if (!code || !EMAIL_RE.test(email)) throw new HttpsError("invalid-argument", "Choose a club and an email address.");
+  let user;
+  try { user = await getAuth().getUserByEmail(email); }
+  catch (e) { if (e.code === "auth/user-not-found") throw new HttpsError("not-found", `${email} has no account yet. Add them as an admin first.`); throw e; }
+  const m = await db.collection("clubs").doc(code).collection("members").doc(user.uid).get();
+  if (!m.exists || m.data().role !== "admin") throw new HttpsError("failed-precondition", `${email} isn't an admin of this club. Add them as an admin first.`);
+  const link = await getAuth().generatePasswordResetLink(email, { url: `https://${projectId()}.web.app/` });
+  return { link, name: m.data().name || user.displayName || "", hasPassword: (user.providerData || []).some((p) => p.providerId === "password") };
+});
