@@ -235,11 +235,84 @@ window.FMM = {
   copyInvite: copyInvite
 };
 
-function applyBrand() {
-  var name = (club && club.name) || "";
-  window.APP_BRAND = { clubName: name, clubCode: clubCode };
-  document.title = name ? name + " · Fishing Match Manager" : "Fishing Match Manager";
+var BRAND_DEFAULT = "#1f6b4a";
+function brandOf(c) { var b = (c && c.branding) || {}; return { logo: b.logo || "", logoW: b.logoW || 0, logoH: b.logoH || 0, colour: /^#[0-9a-f]{6}$/i.test(b.colour || "") ? b.colour : "" }; }
+function textOn(hex) {
+  var n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) < 160 ? "#ffffff" : "#16231c";
 }
+function applyBrand() {
+  var name = (club && club.name) || "", b = brandOf(club), root = document.documentElement.style;
+  window.APP_BRAND = { clubName: name, clubCode: clubCode, logo: b.logo, logoW: b.logoW, logoH: b.logoH, colour: b.colour };
+  document.title = name ? name + " · Fishing Match Manager" : "Fishing Match Manager";
+  if (b.colour) { root.setProperty("--accent", b.colour); root.setProperty("--accent-fg", textOn(b.colour)); }
+  else { root.removeProperty("--accent"); root.removeProperty("--accent-fg"); }
+  var meta = document.querySelector('meta[name="theme-color"]'); if (meta) meta.setAttribute("content", b.colour || BRAND_DEFAULT);
+  var h1 = document.querySelector("header.top h1");
+  if (h1) h1.innerHTML = name ? (b.logo ? '<img class="club-logo" src="' + esc(b.logo) + '" alt="">' : "") + '<span class="club-title">' + esc(name) + '<small>Fishing Match Manager</small></span>' : "Fishing Match Manager";
+}
+
+/* ---------- club branding (admins): name, logo, colour ---------- */
+var brandDraft = null; // { name, logo, logoW, logoH, colour } while editing
+function brandForm() {
+  var d = brandDraft || (brandDraft = Object.assign({ name: (club && club.name) || "" }, brandOf(club)));
+  var col = d.colour || BRAND_DEFAULT, dis = acct.busy ? " disabled" : "";
+  return '<section class="station"><div class="station-head"><h3>Club branding</h3><span class="aside">Shown to everyone in your club</span></div>' +
+    '<div class="brand-preview" style="background:' + esc(col) + ";color:" + textOn(col) + '">' + (d.logo ? '<img class="club-logo" src="' + esc(d.logo) + '" alt="">' : "") +
+      '<span class="club-title">' + esc(d.name || "Club name") + "<small>Fishing Match Manager</small></span></div>" +
+    '<form data-brand-form class="gate-form">' +
+    '<div class="field"><label for="br-name">Club name</label><input type="text" id="br-name" maxlength="80" value="' + esc(d.name) + '"' + dis + "></div>" +
+    '<div class="field"><label>Logo</label><div class="row"><label class="btn">' + (d.logo ? "Change logo" : "Upload logo") + '<input type="file" id="br-logo" accept="image/*" hidden></label>' +
+      (d.logo ? '<button class="btn" type="button" data-brand="no-logo">Remove logo</button>' : "") + '</div><p class="small muted">A square or wide picture works best. It\'s shrunk to fit, so any size is fine.</p></div>' +
+    '<div class="field"><label for="br-colour">Club colour</label><div class="row"><input type="color" id="br-colour" value="' + esc(col) + '"' + dis + '>' +
+      (d.colour ? '<button class="btn" type="button" data-brand="no-colour">Use the standard green</button>' : "") + '</div><p class="small muted">Used for the top bar, buttons and the results PDF.</p></div>' +
+    '<div class="row"><button class="btn primary"' + dis + ">" + (acct.busy ? "Saving…" : "Save branding") + '</button><button class="btn" type="button" data-brand="reset">Undo changes</button></div></form></section>';
+}
+function readLogo(file) {
+  if (!/^image\//.test(file.type)) { toast("Choose a picture file"); return; }
+  var img = new Image(), url = URL.createObjectURL(file);
+  img.onload = function () {
+    var max = 320, k = Math.min(1, max / Math.max(img.width, img.height)), w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k));
+    var c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d").drawImage(img, 0, 0, w, h);
+    var png = c.toDataURL("image/png"), data = png.length < 180000 ? png : c.toDataURL("image/jpeg", 0.85);
+    URL.revokeObjectURL(url);
+    brandDraft.logo = data; brandDraft.logoW = w; brandDraft.logoH = h; renderAcct();
+  };
+  img.onerror = function () { URL.revokeObjectURL(url); toast("Couldn't read that picture"); };
+  img.src = url;
+}
+function saveBrand() {
+  var d = brandDraft, name = val("br-name");
+  if (!name) { toast("Enter the club's name"); return; }
+  var branding = {};
+  if (d.logo) { branding.logo = d.logo; branding.logoW = d.logoW; branding.logoH = d.logoH; }
+  if (d.colour) branding.colour = d.colour;
+  acct.busy = true; renderAcct();
+  clubRef().update({ name: name, branding: branding }).then(function () { brandDraft = null; toast("Branding saved"); },
+    function (e) { toast("Couldn't save (" + (e.code || e.message) + ")"); }).then(function () { acct.busy = false; renderAcct(); });
+}
+document.addEventListener("click", function (ev) {
+  var b = ev.target.closest && ev.target.closest("[data-brand]"); if (!b || !brandDraft) return;
+  ev.preventDefault();
+  var k = b.getAttribute("data-brand");
+  if (k === "no-logo") { brandDraft.logo = ""; brandDraft.logoW = brandDraft.logoH = 0; }
+  else if (k === "no-colour") brandDraft.colour = "";
+  else if (k === "reset") brandDraft = null;
+  renderAcct();
+});
+document.addEventListener("submit", function (ev) {
+  var f = ev.target.closest && ev.target.closest("[data-brand-form]"); if (!f) return;
+  ev.preventDefault(); saveBrand();
+});
+document.addEventListener("input", function (ev) {
+  if (!brandDraft || !ev.target) return;
+  if (ev.target.id === "br-name") { brandDraft.name = ev.target.value; var t = document.querySelector(".brand-preview .club-title"); if (t) t.firstChild.textContent = ev.target.value || "Club name"; }
+  if (ev.target.id === "br-colour") { brandDraft.colour = ev.target.value; var pv = document.querySelector(".brand-preview"); if (pv) { pv.style.background = ev.target.value; pv.style.color = textOn(ev.target.value); } }
+});
+document.addEventListener("change", function (ev) {
+  if (ev.target && ev.target.id === "br-logo" && ev.target.files[0]) { readLogo(ev.target.files[0]); ev.target.value = ""; }
+  if (ev.target && ev.target.id === "br-colour" && brandDraft) renderAcct();
+});
 
 /* ---------- sign-in, sign-up and join ---------- */
 function googleSignIn() {
@@ -585,6 +658,7 @@ function renderAcct() {
   if (admin) {
     p += '<section class="station"><div class="station-head"><h3>' + esc((club && club.name) || "") + '</h3><span class="aside">Club code <b>' + esc(clubCode) + "</b></span></div>" +
       '<p>Invite anglers from the <a href="#anglers">Anglers</a> tab: add their email, then tap <b>Invite</b>. Only members can see the club\'s results.</p></section>';
+    p += brandForm();
     p += '<section class="station"><div class="station-head"><h3>Members</h3><span class="aside">Admins can change anglers, waters and matches</span></div><ul class="org-list">' +
       (members.length ? members.map(function (m) {
         var self = me && m.uid === me.uid;
