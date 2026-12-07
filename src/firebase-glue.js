@@ -816,15 +816,10 @@ var HOWTO = [
     "<h4>Waters and pegs</h4><p>On <b>Waters</b>, add each lake or river with its number of pegs. Tap a peg to take it out of every draw there, and tap again to bring it back.</p>" +
     "<h4>Members and roles</h4><p>Tap <b>Club</b>, then use the dropdown beside each member: <b>Member</b> (results only), <b>Match Admin</b> or <b>Club Admin</b>. Remove takes them out of the club.</p>" +
     "<h4>Branding</h4><p>Under <b>Club</b>, <b>Club branding</b> sets the club name, logo and colour. Everyone in the club sees it in the top bar, the buttons and the results PDF.</p>" +
-    "<h4>Backup</h4><p><b>Download backup</b> saves the club's anglers, waters and matches to a file.</p>" },
-  { id: "super", title: "Super User", body:
-    "<p>The Super User sees the <b>Clubs</b> list, not the club screens.</p>" +
-    "<h4>Adding a club</h4><ol><li>Tap <b>Add New Club</b> and enter the club name, address, main contact and their email.</li>" +
-    "<li>The main contact becomes the club's first Club Admin. Tap <b>Email it to…</b> (or Copy link) to send them their set-password link. It expires after about an hour.</li></ol>" +
-    "<h4>Looking after a club</h4><p>Tap a club to edit its details, add more admins, <b>Send email/link</b> to an admin who needs to sign in again, remove an admin (they stay a member), and set its <b>branding</b> (upload a logo or paste its web address, and pick a colour).</p>" }
+    "<h4>Backup</h4><p><b>Download backup</b> saves the club's anglers, waters and matches to a file.</p>" }
 ];
 function howtoOrder() {
-  var first = role === "super" || isSuper ? "super" : role === "admin" ? "admin" : role === "match" ? "match" : "member";
+  var first = role === "super" || isSuper || role === "admin" ? "admin" : role === "match" ? "match" : "member";
   return [first];
 }
 function openHowto() {
