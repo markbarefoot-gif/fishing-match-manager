@@ -1942,24 +1942,35 @@ function saveContact(anglerId, patch) {
   return ref.set(body);
 }
 function setContact(anglerId, email) { return saveContact(anglerId, { email: email }); }
-function inviteMail(to, name, link) {
-  var cn = (club && club.name) || "our club";
-  var subject = "Join " + cn + " on Fishing Match Manager";
-  var body = "Hi " + (name || "") + ",\n\nYou're invited to join " + cn + " on Fishing Match Manager. You'll be able to see the peg draw, live weigh-in, results and match history.\n\nCreate your account here:\n" + link + "\n\nThe link is just for you (" + to + ").\n\n" + cn;
-  return "mailto:" + encodeURIComponent(to) + "?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
-}
-function sendInvite(anglerId, name) {
-  var c = contacts[anglerId];
-  if (!c || !c.email) { toast("Add an email address first"); return; }
-  var id = randomId(24), now = new Date().toISOString();
-  var old = c.invite;
-  // Open the email straight away, while the tap still counts as the user's action.
-  location.href = inviteMail(c.email, name, inviteUrl(id));
-  fs.collection("invites").doc(id).set({ club: clubCode, clubName: (club && club.name) || "", email: c.email, createdAt: now, invitedBy: me ? me.uid : "" })
+var inviting = {};
+// Make an invite link without emailing it (fallback when the email can't be sent): Copy link then appears.
+function makeInvite(anglerId) {
+  var c = contacts[anglerId], id = randomId(24), now = new Date().toISOString(), old = c.invite;
+  return fs.collection("invites").doc(id).set({ club: clubCode, clubName: (club && club.name) || "", email: c.email, createdAt: now, invitedBy: me ? me.uid : "" })
     // merge, so the angler's saved phone number stays
     .then(function () { return clubRef().collection("contacts").doc(anglerId).set({ email: c.email, invite: id, invitedAt: now }, { merge: true }); })
     .then(function () { if (old) fs.collection("invites").doc(old).delete().catch(function () {}); })
     .catch(function (e) { toast("Couldn't create the invite (" + (e.code || e.message) + ")"); });
+}
+// The app emails the invite from its own Gmail account (sendInvite Cloud Function), so the admin's email app isn't needed.
+function sendInvite(anglerId, name) {
+  var c = contacts[anglerId];
+  if (!c || !c.email) { toast("Add an email address first"); return; }
+  if (inviting[anglerId]) return;
+  if (!fns) { toast("No connection. Use Copy link, or try again with signal."); return; }
+  inviting[anglerId] = true; toast("Sending invite to " + c.email + "…");
+  fns.httpsCallable("sendInvite")({ club: clubCode, anglerId: anglerId, name: name || "" }).then(function (r) {
+    var d = (r && r.data) || {};
+    if (contacts[anglerId] && d.invite) { contacts[anglerId].invite = d.invite; contacts[anglerId].invitedAt = d.invitedAt; render(); }
+    toast("Invite emailed to " + (d.email || c.email) + ".");
+  }, function (e) {
+    // Still give them a link to send by hand, unless the admin isn't allowed to invite at all.
+    var m = (e && e.message) || "", code = String((e && e.code) || "");
+    if (/permission-denied|invalid-argument/.test(code) || /Add an email/.test(m)) { toast(m || "Couldn't send the invite."); return; }
+    return makeInvite(anglerId).then(function () {
+      toast((m && code.indexOf("internal") < 0 ? m.replace(/ Use Copy link.*$/, "") + " " : "Couldn't email the invite. ") + "Tap Copy link to send it yourself.");
+    });
+  }).finally(function () { delete inviting[anglerId]; });
 }
 function copyInvite(anglerId) {
   var c = contacts[anglerId];
@@ -2646,7 +2657,7 @@ var HOWTO = [
     "<li>Tap <b>Draw pegs for …</b> to give each angler a random peg.</li><li>When everyone is at their peg, tap <b>Start timer: all in now</b> (just under the draw). Phones with alerts on are told at all out. The weigh-in appears once the timer starts.</li>" +
     "<li>Enter each weight in <b>lb, oz and dr</b>, or tick DNW for anyone who didn't weigh.</li><li>Once everyone has a weight or DNW, the results appear in weight order. Tap <b>Finish match and save results</b>.</li><li>Tap the heading of the pegs, weigh-in or results section to fold it away, and again to open it.</li></ol>" +
     "<h4>Results</h4><p>Each finished match has a <b>PDF</b> button and a ready-made <b>Facebook post</b> to copy. If a weight was wrong, tap <b>Reopen to correct weights</b>.</p>" +
-    "<h4>Anglers</h4><p>Add anglers with their email and contact number, then tap <b>Invite</b> to email them their link from your own email app. " +
+    "<h4>Anglers</h4><p>Add anglers with their email and contact number, then tap <b>Invite</b> and the app emails them their personal link. Replies come to you. <b>Copy link</b> lets you send it yourself, for example by text. " +
     "<b>Import a list of anglers</b> takes one per line: name, email, number (paste from a spreadsheet or choose a CSV file).</p>" +
     "<h4>Time-up alerts</h4><p>Only Match Admins and Club Admins see this, since anglers keep their own time. Tap <b>Get time-up alerts</b> and allow notifications, and your phone is told at all out, even when locked. On iPhone, first add the app to your Home Screen (Share, then Add to Home Screen) and open it from there.</p>" },
   { id: "admin", title: "Club Admins", body:
