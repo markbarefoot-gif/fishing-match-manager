@@ -212,3 +212,89 @@ exports.adminLink = onCall(async (req) => {
   const link = await getAuth().generatePasswordResetLink(email, { url: `https://${projectId()}.web.app/` });
   return { link, name: m.data().name || user.displayName || "", hasPassword: (user.providerData || []).some((p) => p.providerId === "password") };
 });
+
+/* ---------- invite emails ---------- */
+// A Club Admin or Match Admin taps Invite: make the angler's personal join link and email it to them
+// from the app's Gmail account. The address and its app password are Firebase secrets, set on the Mac with
+//   firebase functions:secrets:set GMAIL_USER
+//   firebase functions:secrets:set GMAIL_APP_PASSWORD
+// (they're not in functions/.env, because that file is in the GitHub repo).
+const { defineSecret } = require("firebase-functions/params");
+const GMAIL_USER = defineSecret("GMAIL_USER");
+const GMAIL_APP_PASSWORD = defineSecret("GMAIL_APP_PASSWORD");
+const ID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+function inviteId() {
+  const b = require("crypto").randomBytes(24);
+  let s = "";
+  for (let i = 0; i < 24; i++) s += ID_CHARS[b[i] % ID_CHARS.length];
+  return s;
+}
+function escHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+// Same test as isMatchAdmin in firestore.rules: the Super User, or a Club/Match Admin with a confirmed email.
+async function canInvite(t, code) {
+  if (isSuper(t)) return true;
+  if (!t || !t.email_verified) return false;
+  const m = await db.collection("clubs").doc(code).collection("members").doc(t.uid).get();
+  return m.exists && (m.data().role === "admin" || m.data().role === "match");
+}
+function inviteText(cn, name, link, to) {
+  const subject = `Join ${cn} on Fishing Match Manager`;
+  const text = `Hi ${name || ""},\n\nYou're invited to join ${cn} on Fishing Match Manager. You'll be able to see the peg draw, live weigh-in, results and match history.\n\nCreate your account here:\n${link}\n\nThe link is just for you (${to}).\n\n${cn}`;
+  const html = `<p>Hi ${escHtml(name || "")},</p>` +
+    `<p>You're invited to join <b>${escHtml(cn)}</b> on Fishing Match Manager. You'll be able to see the peg draw, live weigh-in, results and match history.</p>` +
+    `<p><a href="${escHtml(link)}" style="display:inline-block;background:#2c5e3b;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none">Create your account</a></p>` +
+    `<p style="color:#666;font-size:13px">Or open this link: ${escHtml(link)}<br>The link is just for you (${escHtml(to)}).</p>` +
+    `<p>${escHtml(cn)}</p>`;
+  return { subject, text, html };
+}
+
+exports.sendInvite = onCall({ secrets: [GMAIL_USER, GMAIL_APP_PASSWORD] }, async (req) => {
+  const t = req.auth && req.auth.token;
+  const d = req.data || {};
+  const code = clean(d.club, 12).toUpperCase(), anglerId = clean(d.anglerId, 100);
+  if (!code || !anglerId) throw new HttpsError("invalid-argument", "Choose an angler.");
+  if (!(await canInvite(t, code))) throw new HttpsError("permission-denied", "Only club and match admins can send invites.");
+
+  const clubRef = db.collection("clubs").doc(code);
+  const [clubSnap, contactSnap, anglerSnap] = await Promise.all([
+    clubRef.get(), clubRef.collection("contacts").doc(anglerId).get(), clubRef.collection("anglers").doc(anglerId).get(),
+  ]);
+  if (!clubSnap.exists) throw new HttpsError("not-found", "That club doesn't exist.");
+  const to = contactSnap.exists ? String(contactSnap.data().email || "").trim().toLowerCase() : "";
+  if (!EMAIL_RE.test(to)) throw new HttpsError("failed-precondition", "Add an email address first.");
+  const cn = String(clubSnap.data().name || "").trim() || "Your club";
+  const name = (anglerSnap.exists && anglerSnap.data().name) || clean(d.name, 80);
+
+  const user = GMAIL_USER.value().trim(), pass = GMAIL_APP_PASSWORD.value().replace(/\s+/g, "");
+  if (!user || !pass) throw new HttpsError("failed-precondition", "The app's email account isn't set up yet. Use Copy link for now.");
+
+  // Make the new invite first, so the link in the email works as soon as it arrives.
+  const id = inviteId(), now = new Date().toISOString(), old = contactSnap.data().invite;
+  await db.collection("invites").doc(id).set({ club: code, clubName: cn, email: to, createdAt: now, invitedBy: t.uid });
+  const link = `https://${projectId()}.web.app/join/${id}`;
+  const msg = inviteText(cn, name, link, to);
+  const nodemailer = require("nodemailer");
+  const mail = nodemailer.createTransport({ service: "gmail", auth: { user, pass } });
+  try {
+    await mail.sendMail({
+      from: { name: cn, address: user },
+      to,
+      replyTo: t.email || undefined, // replies go to the admin who sent the invite
+      subject: msg.subject, text: msg.text, html: msg.html,
+    });
+  } catch (e) {
+    await db.collection("invites").doc(id).delete().catch(() => {});
+    logger.error("Invite email failed", { code, anglerId, err: e.message, smtp: e.responseCode });
+    const auth = e.responseCode === 535 || e.responseCode === 534 || e.code === "EAUTH";
+    throw new HttpsError("unavailable", auth
+      ? "The app's email account wouldn't sign in. Use Copy link for now, and tell the app's owner."
+      : "The email couldn't be sent. Try again, or use Copy link.");
+  }
+  // merge, so the angler's saved phone number stays
+  await clubRef.collection("contacts").doc(anglerId).set({ email: to, invite: id, invitedAt: now }, { merge: true });
+  if (old && old !== id) await db.collection("invites").doc(old).delete().catch(() => {});
+  logger.info("Invite emailed", { code, anglerId, by: t.uid });
+  return { invite: id, invitedAt: now, email: to };
+});
