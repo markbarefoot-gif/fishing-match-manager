@@ -36,10 +36,15 @@ service cloud.firestore {
       match /private/{doc} { allow read, write: if isAdmin(club); }
       // Anglers' email addresses, phone numbers and invite status. Admins only, so members can't see each other's emails.
       match /contacts/{anglerId} {
-        allow read, delete: if isMatchAdmin(club);
+        // An angler with a confirmed email can see their own entry and change its phone number (Edit details).
+        allow read: if isMatchAdmin(club) || (verified() && resource.data.email == email());
+        allow delete: if isMatchAdmin(club);
         allow create, update: if isMatchAdmin(club)
           && request.resource.data.keys().hasOnly(['email', 'phone', 'invite', 'invitedAt'])
           && request.resource.data.email is string
+          && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 30));
+        allow update: if verified() && resource.data.email == email()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone'])
           && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 30));
       }
 
