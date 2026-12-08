@@ -161,8 +161,8 @@ function checkSuper() {
 var invite = null, inviteId = null;
 function resolveClub() {
   var tok = joinToken();
-  if (tok) { watchdog(false); resolveInvite(tok); return; }
   watchdog(true);
+  if (tok) { resolveInvite(tok); return; }
   var mine = me ? fs.collection("users").doc(me.uid).get().then(function (s) { return s.exists ? s.data().club : null; }, function () { return null; }) : Promise.resolve(null);
   Promise.all([mine, checkSuper()]).then(function (r) {
     var own = r[0]; isSuper = r[1];
@@ -178,19 +178,26 @@ function resolveClub() {
   }).catch(function (e) { gate.err = errText(e); showGate(me ? "noclub" : "signin"); })
     .then(function () { watchdog(false); });
 }
+/* Opening an invite link. The start-up watchdog stays on until a screen is shown, so a lookup that
+   hangs offers Reload / Clear saved data instead of "Loading…" for ever. */
 function resolveInvite(tok) {
   fs.collection("invites").doc(tok).get().then(function (s) {
-    if (!s.exists) { gate.err = "This invite has already been used or was cancelled. Sign in, or ask your club admin for a new invite."; history.replaceState(null, "", "/"); showGate("signin"); return; }
+    if (!s.exists) { watchdog(false); gate.err = "This invite has already been used or was cancelled. Sign in, or ask your club admin for a new invite."; history.replaceState(null, "", "/"); showGate("signin"); return; }
     invite = s.data(); inviteId = tok;
-    if (me && String(me.email).toLowerCase() === invite.email) { acceptInvite(me, me.displayName || lsGet(LINK_NAME)); return; }
+    if (me && String(me.email).toLowerCase() === String(invite.email).toLowerCase()) { acceptInvite(me, me.displayName || lsGet(LINK_NAME)); return; }
+    watchdog(false);
     if (me) { gate.err = "This invite is for " + invite.email + ", but you're signed in as " + me.email + "."; }
     showGate(me ? "wrongacct" : "invite");
-  }, function (e) { gate.err = errText(e); showGate("signin"); });
+  }, function (e) { watchdog(false); gate.err = errText(e); showGate("signin"); });
 }
+/* Joining shows its own screen, so progress and any error are on show (they used to be drawn on a hidden screen). */
 function acceptInvite(u, name) {
+  watchdog(true);
+  gate.msg = ""; showGate("joining");
   return gateBusy(joinClub(u, invite.club, name, inviteId).then(function () {
     return fs.collection("invites").doc(inviteId).delete().catch(function () {});
-  }).then(function () { lsSet(CLUB_KEY, invite.club); toast("Welcome to " + invite.clubName + "!"); location.href = "/"; }));
+  }).then(function () { lsSet(CLUB_KEY, invite.club); toast("Welcome to " + invite.clubName + "!"); location.href = "/"; }))
+    .then(function () { if (gate.err) watchdog(false); });
 }
 
 var started = false, memberUnsub = null, membersUnsub = null;
@@ -472,6 +479,11 @@ function renderGate() {
       '<button class="btn primary big"' + dis + ">" + (gate.busy ? "Creating…" : "Create account") + "</button></form>" +
       (EMAIL_LINK ? '<div class="gate-alt"><button class="btn" type="button" data-gate-act="join-link"' + dis + ">Join without a password: email me a link</button></div>" : "") +
       '<div class="gate-links"><button class="linkbtn" data-gate-go="signin">I already have an account</button></div>';
+  } else if (v === "joining") {
+    h += gate.err ? "<p>Couldn't join <b>" + esc(invite && invite.clubName) + "</b> as <b>" + esc(me && me.email) + "</b>.</p>" +
+      '<div class="gate-alt"><button class="btn primary" data-gate-act="join-retry"' + dis + '>Try again</button></div>' +
+      '<div class="gate-links"><button class="linkbtn" data-gate-act="sign-out">Sign out</button></div>'
+      : "<p>Joining <b>" + esc(invite && invite.clubName) + "</b>…</p>";
   } else if (v === "forgot") {
     h += '<p class="muted">Enter your email and we\'ll send a link to set a new password.</p><form data-gate="forgot" class="gate-form">' + emailF +
       '<button class="btn primary big"' + dis + '>Send link</button></form><div class="gate-links"><button class="linkbtn" data-gate-go="signin">Back to sign in</button></div>';
@@ -503,6 +515,7 @@ document.addEventListener("click", function (ev) {
   if (k === "google") googleSignIn();
   else if (k === "send-link") sendLink(val("g-email"));
   else if (k === "join-link") { var nm = val("g-name"); if (!nm) { gate.err = "Enter your name."; renderGate(); return; } sendLink(invite.email, nm); }
+  else if (k === "join-retry" && me && invite) acceptInvite(me, me.displayName || lsGet(LINK_NAME));
   else if (k === "verify" && me) gateBusy(me.sendEmailVerification().then(function () { gate.msg = "Sent to " + me.email + ". Open the link in it, then tap I've confirmed it."; }));
   else if (k === "reload" && me) me.reload().then(function () { return me.getIdToken(true); }).then(function () { location.reload(); });
   else if (k === "sign-out") { lsSet(CLUB_KEY, null); auth.signOut().then(function () { location.href = "/"; }); }
