@@ -191,6 +191,12 @@ th.sortable:focus-visible { outline: 3px solid var(--peg); outline-offset: -3px;
 .allout { animation: pulse 1s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .allout { animation: none; } }
 .empty { padding: 18px; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: 8px; }
+/* Mark's footer, as in Log My Catch */
+.site-foot { text-align: center; padding-block: 0 calc(28px + env(safe-area-inset-bottom, 0px)); color: var(--muted); font-size: .85rem; }
+.site-foot p { margin: 0 0 10px; }
+.site-foot img { height: 38px; width: auto; vertical-align: middle; }
+.site-foot .foot-links { margin-top: 12px; font-size: .8rem; }
+.site-foot .foot-links a { color: var(--muted); text-decoration: underline; }
 
 .acct { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-block: 10px 0; }
 .acct .who { margin-right: auto; color: var(--muted); font-size: .9rem; }
@@ -261,6 +267,11 @@ input[type=color] { width: 56px; height: 42px; padding: 2px; border: 1px solid v
 <main class="wrap" id="main">
   <div class="banner" id="loading">Loading the club's anglers, pegs and matches…</div>
 </main>
+<footer class="wrap site-foot">
+  <p>This app is free to use. If you are enjoying it why not show your support?</p>
+  <a href="https://buymeacoffee.com/markbarefoot" target="_blank" rel="noopener"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee"></a>
+  <p class="foot-links"><a href="/how-to" target="_blank" rel="noopener">How to use Fishing Match Manager</a></p>
+</footer>
 <div class="toast" id="toast" hidden></div>
 <div class="allout" id="allout" hidden role="alertdialog" aria-live="assertive" aria-labelledby="allout-h"><h2 id="allout-h">All out</h2><p id="allout-p">Time's up. Stop fishing.</p><button class="btn" id="allout-ok" type="button">OK</button></div>
 
