@@ -2483,7 +2483,7 @@ function saveMemberEdit(uid) {
 }
 document.addEventListener("input", function (ev) { var k = ev.target && ev.target.getAttribute && ev.target.getAttribute("data-medit"); if (k && acct.editDraft) acct.editDraft[k] = ev.target.value; });
 document.addEventListener("submit", function (ev) { var f = ev.target.closest && ev.target.closest("[data-medit-form]"); if (!f) return; ev.preventDefault(); saveMemberEdit(f.getAttribute("data-uid")); });
-function setRole(uid, r) { clubRef().collection("members").doc(uid).update({ role: r }).catch(function (e) { toast("Couldn't change it (" + e.code + ")"); }); }
+function setRole(uid, r) { clubRef().collection("members").doc(uid).update({ role: r }).catch(function (e) { toast("Couldn't change it (" + e.code + ")"); renderAcct(); }); } // re-draw so the dropdown shows the role they still have
 function removeMember(uid) { clubRef().collection("members").doc(uid).delete().catch(function (e) { toast("Couldn't remove (" + e.code + ")"); }); }
 
 /* ---------- time-up alerts (web push) ---------- */
