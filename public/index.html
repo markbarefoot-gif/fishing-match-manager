@@ -1956,7 +1956,8 @@ function sendInvite(anglerId, name) {
   // Open the email straight away, while the tap still counts as the user's action.
   location.href = inviteMail(c.email, name, inviteUrl(id));
   fs.collection("invites").doc(id).set({ club: clubCode, clubName: (club && club.name) || "", email: c.email, createdAt: now, invitedBy: me ? me.uid : "" })
-    .then(function () { return clubRef().collection("contacts").doc(anglerId).set({ email: c.email, invite: id, invitedAt: now }); })
+    // merge, so the angler's saved phone number stays
+    .then(function () { return clubRef().collection("contacts").doc(anglerId).set({ email: c.email, invite: id, invitedAt: now }, { merge: true }); })
     .then(function () { if (old) fs.collection("invites").doc(old).delete().catch(function () {}); })
     .catch(function (e) { toast("Couldn't create the invite (" + (e.code || e.message) + ")"); });
 }
