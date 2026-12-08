@@ -1477,12 +1477,12 @@ document.addEventListener("click", function (ev) {
       if (total < 1 || total > 24 * 60) { toast("Enter a match length between 1 minute and 24 hours"); break; }
       ui.sound = ensureAudio(); beep(1, 660);
       var now = Date.now();
-      updDoc("matches", m.id, { timerMinutes: total, timerStart: new Date(now).toISOString(), timerEnd: new Date(now + total * 60000).toISOString() }).then(function () { toast("Timer started. All out at " + hhmm(new Date(now + total * 60000).toISOString())); });
+      updDoc("matches", m.id, { timerMinutes: total, timerStart: new Date(now).toISOString(), timerEnd: new Date(now + total * 60000).toISOString(), timerBy: me ? me.uid : null }).then(function () { toast("Timer started. All out at " + hhmm(new Date(now + total * 60000).toISOString())); });
       break;
     case "copy-siri": copyText(siriPhrase(m), "Copied. Paste it into a Siri or Google request."); break;
     case "timer-sound": if (ui.sound) { ui.sound = false; } else { ui.sound = ensureAudio(); beep(1, 660); } render(); break;
     case "timer-wake": setWake(!ui.wake); break;
-    case "timer-stop": if (!armed("timer-stop")) return arm("timer-stop"); ui.armed = null; updDoc("matches", m.id, { timerStart: null, timerEnd: null }); break;
+    case "timer-stop": if (!armed("timer-stop")) return arm("timer-stop"); ui.armed = null; updDoc("matches", m.id, { timerStart: null, timerEnd: null, timerBy: null }); break;
     case "redraw": if (!armed("redraw")) return arm("redraw"); ui.armed = null; doDraw(m); toast("Pegs drawn again"); break;
     case "undo-draw": if (!armed("undo")) return arm("undo"); ui.armed = null; updDoc("matches", m.id, { status: "setup", results: [], drawnAt: null }); break;
     case "copy-draw": copyText(drawText(m), "Draw list copied"); break;
@@ -2442,7 +2442,10 @@ function swReg() { return navigator.serviceWorker.register("/firebase-messaging-
 function saveToken(tok) {
   var old = lsGet(TOKEN_KEY);
   var plat = isIos() ? "ios" : /Android/.test(navigator.userAgent) ? "android" : "other";
-  var p = fs.collection("pushTokens").doc(tok).set({ token: tok, createdAt: new Date().toISOString(), platform: plat, club: clubCode });
+  // uid ties this phone to the signed-in admin, so all out goes only to whoever started the timer
+  var d = { token: tok, createdAt: new Date().toISOString(), platform: plat, club: clubCode };
+  if (me) d.uid = me.uid;
+  var p = fs.collection("pushTokens").doc(tok).set(d);
   if (old && old !== tok) fs.collection("pushTokens").doc(old).delete().catch(function () {});
   lsSet(TOKEN_KEY, tok);
   return p;
@@ -2480,7 +2483,7 @@ function disableAlerts() {
   toast("Alerts off for this phone"); renderAcct();
 }
 function refreshToken() {
-  if (!clubCode || !lsGet(TOKEN_KEY) || alertSupport() !== "ok" || Notification.permission !== "granted") return;
+  if (!clubCode || !lsGet(TOKEN_KEY) || role === "user" || alertSupport() !== "ok" || Notification.permission !== "granted") return;
   swReg().then(function (reg) { return firebase.messaging().getToken({ vapidKey: CFG.vapidKey, serviceWorkerRegistration: reg }); })
     .then(function (tok) { if (tok) saveToken(tok).catch(function () {}); }).catch(function () {});
 }

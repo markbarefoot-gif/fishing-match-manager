@@ -2,7 +2,8 @@
  * Time-up alerts.
  * When a match's timer is started (clubs/{club}/matches/{id}.timerEnd is set), book a Cloud
  * Task for that moment. When it runs, check the timer wasn't cleared or restarted, then push
- * "All out" to every phone that turned alerts on for that club.
+ * "All out" to the phones of the admin who started the timer (match.timerBy). Timers started
+ * before timerBy existed fall back to every phone with alerts on for that club.
  *
  * Clubs.
  * createClub: the Super User adds a club and its first admin account.
@@ -60,8 +61,10 @@ exports.allOut = onTaskDispatched(
     if (m.timerEnd !== timerEnd) { logger.info("Timer cleared or restarted; no alert", { matchId }); return; }
     if (m.allOutSentFor === timerEnd) return; // a retry after a successful send
 
-    const tokens = (await db.collection("pushTokens").where("club", "==", club).get()).docs.map((d) => d.id);
-    if (!tokens.length) { logger.info("No phones have alerts on"); return; }
+    let q = db.collection("pushTokens").where("club", "==", club);
+    if (m.timerBy) q = q.where("uid", "==", m.timerBy);
+    const tokens = (await q.get()).docs.map((d) => d.id);
+    if (!tokens.length) { logger.info("No phones to alert", { matchId, timerBy: m.timerBy || null }); return; }
 
     const venue = m.title || m.venue || "Match";
     const title = "All out";

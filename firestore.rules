@@ -103,7 +103,9 @@ service cloud.firestore {
     // so a phone can add or remove only the token it knows. Nobody can list them.
     match /pushTokens/{token} {
       allow create, update: if token.size() < 1024
-        && request.resource.data.keys().hasOnly(['token', 'createdAt', 'platform', 'club'])
+        && request.resource.data.keys().hasOnly(['token', 'createdAt', 'platform', 'club', 'uid'])
+        // the signed-in admin this phone belongs to (all out goes only to whoever started the timer)
+        && (!('uid' in request.resource.data) || (signedIn() && request.resource.data.uid == request.auth.uid))
         && request.resource.data.token == token
         && request.resource.data.club is string
         && exists(/databases/$(database)/documents/clubs/$(request.resource.data.club));
