@@ -49,6 +49,13 @@ service cloud.firestore {
       }
 
       match /members/{uid} {
+        function changed(k) { return request.resource.data.diff(resource.data).affectedKeys().hasAny([k]); }
+        function memberNameOk() {
+          return !changed('name') || (request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80);
+        }
+        function memberPhoneOk() {
+          return !changed('phone') || !('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 30);
+        }
         allow read: if (signedIn() && request.auth.uid == uid) || isMatchAdmin(club);
         // Joining: only yourself, only as a member, and only with an invite for this club and your email.
         allow create: if signedIn() && request.auth.uid == uid
@@ -59,15 +66,15 @@ service cloud.firestore {
           && get(invitePath(request.resource.data.invite)).data.club == club
           && get(invitePath(request.resource.data.invite)).data.email == request.auth.token.email.lower();
         // Admins change roles, names and phone numbers; you can change your own name and phone number; anyone can leave.
+        // Name and phone are checked only when they change, so a member who joined without a name
+        // (blank name) can still have their role changed.
         allow update: if (isAdmin(club)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'name', 'phone'])
           && request.resource.data.role in ['admin', 'match', 'user']
-          && (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80))
-          && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 30)))
+          && memberNameOk() && memberPhoneOk())
           || (signedIn() && request.auth.uid == uid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'phone'])
-          && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80
-          && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 30)));
+          && memberNameOk() && memberPhoneOk());
         allow delete: if isAdmin(club) || (signedIn() && request.auth.uid == uid);
       }
     }
