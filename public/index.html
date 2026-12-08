@@ -1477,12 +1477,12 @@ document.addEventListener("click", function (ev) {
       if (total < 1 || total > 24 * 60) { toast("Enter a match length between 1 minute and 24 hours"); break; }
       ui.sound = ensureAudio(); beep(1, 660);
       var now = Date.now();
-      updDoc("matches", m.id, { timerMinutes: total, timerStart: new Date(now).toISOString(), timerEnd: new Date(now + total * 60000).toISOString() }).then(function () { toast("Timer started. All out at " + hhmm(new Date(now + total * 60000).toISOString())); });
+      updDoc("matches", m.id, { timerMinutes: total, timerStart: new Date(now).toISOString(), timerEnd: new Date(now + total * 60000).toISOString(), timerBy: me ? me.uid : null }).then(function () { toast("Timer started. All out at " + hhmm(new Date(now + total * 60000).toISOString())); });
       break;
     case "copy-siri": copyText(siriPhrase(m), "Copied. Paste it into a Siri or Google request."); break;
     case "timer-sound": if (ui.sound) { ui.sound = false; } else { ui.sound = ensureAudio(); beep(1, 660); } render(); break;
     case "timer-wake": setWake(!ui.wake); break;
-    case "timer-stop": if (!armed("timer-stop")) return arm("timer-stop"); ui.armed = null; updDoc("matches", m.id, { timerStart: null, timerEnd: null }); break;
+    case "timer-stop": if (!armed("timer-stop")) return arm("timer-stop"); ui.armed = null; updDoc("matches", m.id, { timerStart: null, timerEnd: null, timerBy: null }); break;
     case "redraw": if (!armed("redraw")) return arm("redraw"); ui.armed = null; doDraw(m); toast("Pegs drawn again"); break;
     case "undo-draw": if (!armed("undo")) return arm("undo"); ui.armed = null; updDoc("matches", m.id, { status: "setup", results: [], drawnAt: null }); break;
     case "copy-draw": copyText(drawText(m), "Draw list copied"); break;
@@ -2442,7 +2442,10 @@ function swReg() { return navigator.serviceWorker.register("/firebase-messaging-
 function saveToken(tok) {
   var old = lsGet(TOKEN_KEY);
   var plat = isIos() ? "ios" : /Android/.test(navigator.userAgent) ? "android" : "other";
-  var p = fs.collection("pushTokens").doc(tok).set({ token: tok, createdAt: new Date().toISOString(), platform: plat, club: clubCode });
+  // uid ties this phone to the signed-in admin, so all out goes only to whoever started the timer
+  var d = { token: tok, createdAt: new Date().toISOString(), platform: plat, club: clubCode };
+  if (me) d.uid = me.uid;
+  var p = fs.collection("pushTokens").doc(tok).set(d);
   if (old && old !== tok) fs.collection("pushTokens").doc(old).delete().catch(function () {});
   lsSet(TOKEN_KEY, tok);
   return p;
@@ -2465,6 +2468,13 @@ function enableAlerts() {
     else toast("Couldn't turn on alerts (" + (e.code || e.message || e) + ")");
   }).then(function () { acct.busy = false; renderAcct(); });
 }
+// a member who turned alerts on before they became admin-only: stop this phone getting them, without a toast
+function dropAlertsQuietly() {
+  var tok = lsGet(TOKEN_KEY);
+  lsSet(TOKEN_KEY, null);
+  if (tok) fs.collection("pushTokens").doc(tok).delete().catch(function () {});
+  try { firebase.messaging().deleteToken().catch(function () {}); } catch (e) {}
+}
 function disableAlerts() {
   var tok = lsGet(TOKEN_KEY);
   lsSet(TOKEN_KEY, null);
@@ -2473,7 +2483,7 @@ function disableAlerts() {
   toast("Alerts off for this phone"); renderAcct();
 }
 function refreshToken() {
-  if (!clubCode || !lsGet(TOKEN_KEY) || alertSupport() !== "ok" || Notification.permission !== "granted") return;
+  if (!clubCode || !lsGet(TOKEN_KEY) || role === "user" || alertSupport() !== "ok" || Notification.permission !== "granted") return;
   swReg().then(function (reg) { return firebase.messaging().getToken({ vapidKey: CFG.vapidKey, serviceWorkerRegistration: reg }); })
     .then(function (tok) { if (tok) saveToken(tok).catch(function () {}); }).catch(function () {});
 }
@@ -2510,9 +2520,12 @@ function renderAcct() {
   var bar = document.getElementById("acct"), panel = document.getElementById("acct-panel");
   if (!bar || !panel || !clubCode) return;
   var sup = alertSupport(), on = alertsOn(), admin = role === "admin" || role === "super", h = "";
+  // time-up alerts are for the people running the match; anglers keep their own time
+  var runner = admin || role === "match";
+  if (role === "user" && lsGet(TOKEN_KEY)) dropAlertsQuietly();
   h += '<span class="who"><b>' + esc((club && club.name) || clubCode) + "</b>" + (me ? " · " + esc(me.displayName || me.email) + " · " + (ROLE_NAME[role] || "Viewer") : " · results") + "</span>";
-  if (on) h += '<button class="btn sm on" type="button" data-acct="alerts-off">Alerts on</button>';
-  else h += '<button class="btn sm" type="button" data-acct="alerts-on"' + (acct.busy ? " disabled" : "") + ">" + (acct.busy ? "Turning on…" : "Get time-up alerts") + "</button>";
+  if (runner && on) h += '<button class="btn sm on" type="button" data-acct="alerts-off">Alerts on</button>';
+  else if (runner) h += '<button class="btn sm" type="button" data-acct="alerts-on"' + (acct.busy ? " disabled" : "") + ">" + (acct.busy ? "Turning on…" : "Get time-up alerts") + "</button>";
   h += '<button class="btn sm' + (acct.panel ? " on" : "") + '" type="button" data-acct="panel" aria-expanded="' + acct.panel + '">' + (role === "super" ? "Clubs" : admin ? "Club" : "Edit details") + "</button>";
   h += '<button class="btn sm" type="button" data-howto>How to</button>';
   h += me ? '<button class="btn sm" type="button" data-acct="sign-out">Sign out</button>' : '<button class="btn sm primary" type="button" data-acct="sign-in">Sign in</button>';
@@ -2539,6 +2552,7 @@ function renderAcct() {
       '<label class="btn">Import backup<input type="file" accept="application/json,.json" id="import-file" hidden></label></div>' +
       '<p class="muted">Import adds or replaces anglers, waters and matches with the same ids in this club. Nothing else is deleted.</p></section>';
   }
+  if (runner) {
   p += '<section class="station"><div class="station-head"><h3>Time-up alerts</h3></div>';
   if (sup === "ios-install") p += "<p>On iPhone, alerts only work from the Home Screen app (iOS 16.4 or later). Tap the Share button, choose <b>Add to Home Screen</b>, open Match Manager from your Home Screen, then tap <b>Get time-up alerts</b>.</p>";
   else if (sup === "not-set-up") p += "<p>Alerts aren't set up on this site yet.</p>";
@@ -2546,6 +2560,7 @@ function renderAcct() {
   else p += "<p>" + (on ? "This phone will get a notification at all out, even when locked." : "Tap <b>Get time-up alerts</b> and allow notifications. This phone will then be told at all out, even when locked.") +
     " Silent mode or a Focus can still mute it, so set a phone alarm as well.</p>";
   p += "</section>";
+  }
   panel.innerHTML = p;
 }
 // Going to another tab closes the club panel.
@@ -2582,7 +2597,7 @@ var HOWTO = [
     "<h4>Signing in later</h4><p>Use your email and password." + (EMAIL_LINK ? " Or tap <b>Email me a sign-in link instead</b> and open the link on the same phone. If you open it somewhere else, it asks for your email first." : " Forgotten it? Tap <b>Forgot password?</b> and we'll email you a link to set a new one.") + "</p>" +
     "<h4>Your details</h4><p>Tap <b>Edit details</b> to change your name or add your phone number. Only your club's admins can see your number.</p>" +
     "<h4>What you can see</h4><p>The <b>Results</b> tab: every finished match for your club, searchable, with a PDF of each. You can't change anything.</p>" +
-    "<h4>Time-up alerts</h4><p>Tap <b>Get time-up alerts</b> and allow notifications. On iPhone, first add the app to your Home Screen (Share, then Add to Home Screen) and open it from there.</p>" },
+    "" },
   { id: "match", title: "Match Admins", body:
     "<p>Match Admins run match day and look after the anglers list. They can't change waters and pegs, branding or members.</p>" +
     "<h4>Running a match</h4><ol><li><b>Match day</b>: choose the water and date, then tick who's fishing. Leave out any pegs you don't want in this match.</li>" +
@@ -2590,7 +2605,8 @@ var HOWTO = [
     "<li>Enter each weight in <b>lb, oz and dr</b>, or tick DNW for anyone who didn't weigh.</li><li>Once everyone has a weight or DNW, the results appear in weight order. Tap <b>Finish match and save results</b>.</li><li>Tap the heading of the pegs, weigh-in or results section to fold it away, and again to open it.</li></ol>" +
     "<h4>Results</h4><p>Each finished match has a <b>PDF</b> button and a ready-made <b>Facebook post</b> to copy. If a weight was wrong, tap <b>Reopen to correct weights</b>.</p>" +
     "<h4>Anglers</h4><p>Add anglers with their email and contact number, then tap <b>Invite</b> to email them their link from your own email app. " +
-    "<b>Import a list of anglers</b> takes one per line: name, email, number (paste from a spreadsheet or choose a CSV file).</p>" },
+    "<b>Import a list of anglers</b> takes one per line: name, email, number (paste from a spreadsheet or choose a CSV file).</p>" +
+    "<h4>Time-up alerts</h4><p>Only Match Admins and Club Admins see this, since anglers keep their own time. Tap <b>Get time-up alerts</b> and allow notifications, and your phone is told at all out, even when locked. On iPhone, first add the app to your Home Screen (Share, then Add to Home Screen) and open it from there.</p>" },
   { id: "admin", title: "Club Admins", body:
     "<p>Club Admins can do everything a Match Admin can, plus the club's set-up.</p>" +
     "<h4>Waters and pegs</h4><p>On <b>Waters</b>, add each lake or river with its number of pegs. Tap a peg to take it out of every draw there, and tap again to bring it back.</p>" +
