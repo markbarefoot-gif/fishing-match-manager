@@ -1793,7 +1793,9 @@ function boot() {
         auth.useEmulator("http://127.0.0.1:9099", { disableWarnings: true });
         fns.useEmulator("127.0.0.1", 5001);
       }
-      if (LOCAL || noCache()) return null;
+      // Invite links skip the offline copy too: they're opened once, often in a fresh tab from an email,
+      // which is where the browser's saved copy most often gets stuck and joining hangs until a reload.
+      if (LOCAL || noCache() || joinToken()) return null;
       // If the browser's storage doesn't answer within 6 seconds, carry on without the offline copy.
       return Promise.race([fs.enablePersistence({ synchronizeTabs: true }).catch(function () {}), new Promise(function (r) { setTimeout(r, 6000); })]);
     })
@@ -1892,7 +1894,8 @@ function watchRole() {
   if (!me) { done(); return; }
   if (isSuper) { role = "super"; done(); return; }
   memberUnsub = clubRef().collection("members").doc(me.uid).onSnapshot(function (s) {
-    role = s.exists ? s.data().role : null; done();
+    myMember = s.exists ? s.data() : null;
+    role = myMember ? myMember.role : null; done();
   }, function () { role = null; done(); });
 }
 function watchMembers() {
@@ -2378,6 +2381,34 @@ document.addEventListener("submit", function (ev) {
 });
 
 /* ---------- club admins: members ---------- */
+/* ---------- your own details (name and phone), kept on your member record ---------- */
+var myMember = null, meDraft = null;
+function detailsForm() {
+  var d = meDraft || (meDraft = { name: (myMember && myMember.name) || (me && me.displayName) || "", phone: (myMember && myMember.phone) || "" });
+  var dis = acct.busy ? " disabled" : "";
+  return '<section class="station"><div class="station-head"><h3>Your details</h3><span class="aside">Only your club\'s admins can see your phone number</span></div>' +
+    '<form data-me-form class="gate-form">' +
+    '<div class="field"><label for="me-name">Name</label><input type="text" id="me-name" data-me="name" maxlength="80" autocomplete="name" required value="' + esc(d.name) + '"' + dis + "></div>" +
+    '<div class="field"><label for="me-email">Email</label><input type="email" id="me-email" value="' + esc(me && me.email) + '" readonly></div>' +
+    '<div class="field"><label for="me-phone">Phone number</label><input type="tel" id="me-phone" data-me="phone" maxlength="30" autocomplete="tel" value="' + esc(d.phone) + '"' + dis + "></div>" +
+    '<div class="row"><button class="btn primary"' + dis + ">" + (acct.busy ? "Saving…" : "Save details") + "</button></div></form></section>";
+}
+function saveDetails() {
+  if (!me || !myMember || !meDraft) return;
+  var name = String(meDraft.name || "").trim().slice(0, 80), phone = String(meDraft.phone || "").trim().slice(0, 30);
+  if (!name) { toast("Enter your name"); return; }
+  acct.busy = true; renderAcct();
+  clubRef().collection("members").doc(me.uid).update({ name: name, phone: phone })
+    .then(function () {
+      fs.collection("users").doc(me.uid).update({ name: name }).catch(function () {});
+      return me.updateProfile({ displayName: name }).catch(function () {});
+    })
+    .then(function () { meDraft = null; toast("Your details are saved"); }, function (e) { toast("Couldn't save (" + (e.code || e.message) + ")"); })
+    .then(function () { acct.busy = false; renderAcct(); });
+}
+document.addEventListener("input", function (ev) { var k = ev.target && ev.target.getAttribute && ev.target.getAttribute("data-me"); if (k && meDraft) meDraft[k] = ev.target.value; });
+document.addEventListener("submit", function (ev) { var f = ev.target.closest && ev.target.closest("[data-me-form]"); if (!f) return; ev.preventDefault(); saveDetails(); });
+
 function setRole(uid, r) { clubRef().collection("members").doc(uid).update({ role: r }).catch(function (e) { toast("Couldn't change it (" + e.code + ")"); }); }
 function removeMember(uid) { clubRef().collection("members").doc(uid).delete().catch(function (e) { toast("Couldn't remove (" + e.code + ")"); }); }
 
@@ -2457,7 +2488,7 @@ function renderAcct() {
   h += '<span class="who"><b>' + esc((club && club.name) || clubCode) + "</b>" + (me ? " · " + esc(me.displayName || me.email) + " · " + (ROLE_NAME[role] || "Viewer") : " · results") + "</span>";
   if (on) h += '<button class="btn sm on" type="button" data-acct="alerts-off">Alerts on</button>';
   else h += '<button class="btn sm" type="button" data-acct="alerts-on"' + (acct.busy ? " disabled" : "") + ">" + (acct.busy ? "Turning on…" : "Get time-up alerts") + "</button>";
-  h += '<button class="btn sm' + (acct.panel ? " on" : "") + '" type="button" data-acct="panel" aria-expanded="' + acct.panel + '">' + (role === "super" ? "Clubs" : admin ? "Club" : "Help") + "</button>";
+  h += '<button class="btn sm' + (acct.panel ? " on" : "") + '" type="button" data-acct="panel" aria-expanded="' + acct.panel + '">' + (role === "super" ? "Clubs" : admin ? "Club" : "Edit details") + "</button>";
   h += '<button class="btn sm" type="button" data-howto>How to</button>';
   h += me ? '<button class="btn sm" type="button" data-acct="sign-out">Sign out</button>' : '<button class="btn sm primary" type="button" data-acct="sign-in">Sign in</button>';
   bar.innerHTML = h;
@@ -2465,6 +2496,7 @@ function renderAcct() {
   panel.hidden = !acct.panel;
   if (!acct.panel) { panel.innerHTML = ""; return; }
   var p = "";
+  if (me && myMember) p += detailsForm();
   if (me && !me.emailVerified && (role === "admin" || role === "match")) p += '<div class="banner warn">Confirm your email address to make changes. <button class="linkbtn" type="button" data-acct="verify">Send the email again</button></div>';
   if (admin) {
     p += '<section class="station"><div class="station-head"><h3>' + esc((club && club.name) || "") + '</h3><span class="aside">Club code <b>' + esc(clubCode) + "</b></span></div>" +
@@ -2473,7 +2505,7 @@ function renderAcct() {
     p += '<section class="station"><div class="station-head"><h3>Members</h3><span class="aside">Match Admins run matches and look after anglers. Club Admins can also change waters, branding and members.</span></div><ul class="org-list">' +
       (members.length ? members.map(function (m) {
         var self = me && m.uid === me.uid;
-        return "<li><span>" + esc(m.name || m.email) + ' <span class="muted small">' + esc(m.email) + "</span>" + (self ? " · <b>" + esc(ROLE_NAME[m.role] || "Member") + "</b>" : "") + '</span><span class="row">' +
+        return "<li><span>" + esc(m.name || m.email) + ' <span class="muted small">' + esc(m.email) + (m.phone ? " · " + esc(m.phone) : "") + "</span>" + (self ? " · <b>" + esc(ROLE_NAME[m.role] || "Member") + "</b>" : "") + '</span><span class="row">' +
           (self ? "" : '<select data-acct-role data-uid="' + esc(m.uid) + '" aria-label="' + esc(m.name || m.email) + ' role">' +
             [["user", "Member"], ["match", "Match Admin"], ["admin", "Club Admin"]].map(function (o) { return '<option value="' + o[0] + '"' + ((m.role || "user") === o[0] ? " selected" : "") + ">" + o[1] + "</option>"; }).join("") + "</select>" +
             '<button class="btn sm danger' + (armed("rm-" + m.uid) ? " confirm" : "") + '" type="button" data-acct="rm" data-uid="' + esc(m.uid) + '">' + (armed("rm-" + m.uid) ? "Tap again" : "Remove") + "</button>") + "</span></li>";
@@ -2503,7 +2535,7 @@ document.addEventListener("click", function (ev) {
     case "sign-out": auth.signOut().then(function () { location.href = "/"; }); break;
     case "alerts-on": enableAlerts(); break;
     case "alerts-off": disableAlerts(); break;
-    case "panel": acct.panel = !acct.panel; renderAcct(); break;
+    case "panel": acct.panel = !acct.panel; meDraft = null; renderAcct(); break;
     case "verify": if (me) me.sendEmailVerification().then(function () { toast("Sent. Open the link, then reload this page."); }, function (e) { toast(errText(e)); }); break;
     case "role": setRole(uid, b.getAttribute("data-role")); break;
     case "rm": if (!armed("rm-" + uid)) return armPanel("rm-" + uid); ui.armed = null; removeMember(uid); break;
@@ -2523,6 +2555,7 @@ var HOWTO = [
     "<li>Open the link, enter your name, then " + (EMAIL_LINK ? "either <b>create a password</b> or tap <b>Join without a password: email me a link</b> and open the link we send you." : "choose a password and tap <b>Create account</b>.") + "</li></ol>" +
     "<p>The invite only works for the email it was sent to, and only once. You can't sign up without one: only the anglers your club names can get in.</p>" +
     "<h4>Signing in later</h4><p>Use your email and password." + (EMAIL_LINK ? " Or tap <b>Email me a sign-in link instead</b> and open the link on the same phone. If you open it somewhere else, it asks for your email first." : " Forgotten it? Tap <b>Forgot password?</b> and we'll email you a link to set a new one.") + "</p>" +
+    "<h4>Your details</h4><p>Tap <b>Edit details</b> to change your name or add your phone number. Only your club's admins can see your number.</p>" +
     "<h4>What you can see</h4><p>The <b>Results</b> tab: every finished match for your club, searchable, with a PDF of each. You can't change anything.</p>" +
     "<h4>Time-up alerts</h4><p>Tap <b>Get time-up alerts</b> and allow notifications. On iPhone, first add the app to your Home Screen (Share, then Add to Home Screen) and open it from there.</p>" },
   { id: "match", title: "Match Admins", body:

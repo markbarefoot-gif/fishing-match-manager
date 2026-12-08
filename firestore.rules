@@ -53,10 +53,14 @@ service cloud.firestore {
           && exists(invitePath(request.resource.data.invite))
           && get(invitePath(request.resource.data.invite)).data.club == club
           && get(invitePath(request.resource.data.invite)).data.email == request.auth.token.email.lower();
-        // Admins change roles; anyone can leave.
-        allow update: if isAdmin(club)
+        // Admins change roles; you can change your own name and phone number; anyone can leave.
+        allow update: if (isAdmin(club)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
-          && request.resource.data.role in ['admin', 'match', 'user'];
+          && request.resource.data.role in ['admin', 'match', 'user'])
+          || (signedIn() && request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'phone'])
+          && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80
+          && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 30)));
         allow delete: if isAdmin(club) || (signedIn() && request.auth.uid == uid);
       }
     }
