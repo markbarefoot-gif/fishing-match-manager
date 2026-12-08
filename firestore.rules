@@ -36,10 +36,15 @@ service cloud.firestore {
       match /private/{doc} { allow read, write: if isAdmin(club); }
       // Anglers' email addresses, phone numbers and invite status. Admins only, so members can't see each other's emails.
       match /contacts/{anglerId} {
-        allow read, delete: if isMatchAdmin(club);
+        // An angler with a confirmed email can see their own entry and change its phone number (Edit details).
+        allow read: if isMatchAdmin(club) || (verified() && resource.data.email == email());
+        allow delete: if isMatchAdmin(club);
         allow create, update: if isMatchAdmin(club)
           && request.resource.data.keys().hasOnly(['email', 'phone', 'invite', 'invitedAt'])
           && request.resource.data.email is string
+          && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 30));
+        allow update: if verified() && resource.data.email == email()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone'])
           && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 30));
       }
 
@@ -53,10 +58,14 @@ service cloud.firestore {
           && exists(invitePath(request.resource.data.invite))
           && get(invitePath(request.resource.data.invite)).data.club == club
           && get(invitePath(request.resource.data.invite)).data.email == request.auth.token.email.lower();
-        // Admins change roles; anyone can leave.
-        allow update: if isAdmin(club)
+        // Admins change roles; you can change your own name and phone number; anyone can leave.
+        allow update: if (isAdmin(club)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
-          && request.resource.data.role in ['admin', 'match', 'user'];
+          && request.resource.data.role in ['admin', 'match', 'user'])
+          || (signedIn() && request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'phone'])
+          && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80
+          && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 30)));
         allow delete: if isAdmin(club) || (signedIn() && request.auth.uid == uid);
       }
     }
