@@ -1301,7 +1301,7 @@ function anglerInviteCell(a) {
     '<button class="btn sm" data-act="invite" data-id="' + esc(a.id) + '">Invite</button>';
   return '<div class="angler-contact"><input type="email" id="em-' + esc(a.id) + '" data-act="angler-email" data-id="' + esc(a.id) + '" value="' + esc(email) + '" placeholder="Email (for an invite)" aria-label="' + esc(a.name) + ' email" autocomplete="off">' +
     '<input type="tel" id="ph-' + esc(a.id) + '" data-act="angler-phone" data-id="' + esc(a.id) + '" value="' + esc(c.phone || "") + '" placeholder="Contact number" aria-label="' + esc(a.name) + ' contact number" autocomplete="off" maxlength="30">' +
-    (c.phone ? '<a class="linkbtn" href="tel:' + esc(String(c.phone).replace(/[^\d+]/g, "")) + '">Call</a>' : "") + status + "</div>";
+    status + "</div>";
 }
 
 // A Match Admin can run matches and look after anglers, but not change waters.
