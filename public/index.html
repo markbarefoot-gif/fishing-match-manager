@@ -973,7 +973,7 @@ function viewMatch() {
         '<button class="btn' + (armed("undo") ? " confirm" : "") + '" data-act="undo-draw"' + dis + ">" + (armed("undo") ? "Tap again to undo" : "Undo draw") + "</button>") + "</div>";
     if (m.drawnAt) h += '<div class="small muted">Drawn ' + esc(new Date(m.drawnAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })) + "</div>";
   }
-  h = foldSection(h, s2, "pegs");
+  h = foldSection(h + "</section>", s2, "pegs");
 
   // 3. Match timer (comes before the weigh-in on match day)
   var rows = (m.results || []).slice().sort(function (a, b) { return pegSort({ label: a.peg }, { label: b.peg }); });
