@@ -70,7 +70,47 @@ function wrapDb(real, code) {
   };
 }
 
+/* Start-up watchdog. If finding your club hangs (seen in Safari when its saved copy of the database gets stuck),
+   offer Reload / Clear saved data instead of "Loading…" for ever. */
+var NOCACHE_KEY = "fmm.noCache", bootTimer = null, resolving = true;
+function noCache() { var t = +lsGet(NOCACHE_KEY) || 0; return Date.now() - t < 864e5; } // skip the offline copy for a day after a reset
+function watchdog(on) {
+  resolving = on; clearTimeout(bootTimer);
+  var o = document.getElementById("boot-stall"); if (o) o.remove();
+  if (on) bootTimer = setTimeout(bootStalled, 15000);
+}
+function bootStalled() {
+  if (!resolving || document.getElementById("boot-stall")) return;
+  var d = document.createElement("div");
+  d.id = "boot-stall"; d.setAttribute("role", "alert");
+  d.style.cssText = "position:fixed;left:12px;right:12px;bottom:12px;z-index:50;max-width:560px;margin:0 auto;display:grid;gap:10px;padding:14px;border-radius:12px;background:var(--bg,#fff);border:2px solid #b5651d;box-shadow:0 4px 18px rgba(0,0,0,.2)";
+  d.innerHTML = "<p style=\"margin:0\">The app can't reach your club's data in this browser. Reload to try again. If that doesn't help, clear this browser's saved copy of the data. You stay signed in and nothing is lost: the club's data is kept online.</p>" +
+    '<div class="row"><button class="btn primary" type="button" data-boot="reload">Reload</button><button class="btn" type="button" data-boot="reset">Clear saved data and reload</button></div>';
+  document.body.appendChild(d);
+}
+function resetCache() {
+  lsSet(NOCACHE_KEY, String(Date.now())); // next start skips the offline copy, even if clearing it below gets stuck
+  var go = function () { location.reload(); };
+  setTimeout(go, 4000);
+  var p = fs ? fs.terminate().then(function () { return fs.clearPersistence(); }) : Promise.resolve();
+  p.catch(function () {}).then(function () {
+    if (!window.indexedDB || !indexedDB.databases) return;
+    return indexedDB.databases().then(function (dbs) {
+      dbs.forEach(function (x) { if (x.name && x.name.indexOf("firestore/") === 0) indexedDB.deleteDatabase(x.name); });
+    });
+  }).catch(function () {}).then(function () {
+    try { Object.keys(localStorage).forEach(function (k) { if (k.indexOf("firestore_") === 0) localStorage.removeItem(k); }); } catch (e) {}
+    go();
+  });
+}
+document.addEventListener("click", function (ev) {
+  var b = ev.target.closest && ev.target.closest("[data-boot]"); if (!b) return;
+  b.disabled = true;
+  if (b.getAttribute("data-boot") === "reset") resetCache(); else location.reload();
+});
+
 function boot() {
+  watchdog(true);
   if (!window.firebase) { state.error = "The app couldn't load. Check your connection and reload."; render(); return; }
   fetch("/__/firebase/init.json").then(function (r) { if (!r.ok) throw new Error("config " + r.status); return r.json(); })
     .catch(function (e) { if (LOCAL) return { projectId: "demo-matchday", apiKey: "demo-key", authDomain: location.host }; throw e; })
@@ -88,7 +128,9 @@ function boot() {
         auth.useEmulator("http://127.0.0.1:9099", { disableWarnings: true });
         fns.useEmulator("127.0.0.1", 5001);
       }
-      return LOCAL ? null : fs.enablePersistence({ synchronizeTabs: true }).catch(function () {});
+      if (LOCAL || noCache()) return null;
+      // If the browser's storage doesn't answer within 6 seconds, carry on without the offline copy.
+      return Promise.race([fs.enablePersistence({ synchronizeTabs: true }).catch(function () {}), new Promise(function (r) { setTimeout(r, 6000); })]);
     })
     .then(function () { return finishLink(); })
     .then(function () {
@@ -119,7 +161,8 @@ function checkSuper() {
 var invite = null, inviteId = null;
 function resolveClub() {
   var tok = joinToken();
-  if (tok) { resolveInvite(tok); return; }
+  if (tok) { watchdog(false); resolveInvite(tok); return; }
+  watchdog(true);
   var mine = me ? fs.collection("users").doc(me.uid).get().then(function (s) { return s.exists ? s.data().club : null; }, function () { return null; }) : Promise.resolve(null);
   Promise.all([mine, checkSuper()]).then(function (r) {
     var own = r[0]; isSuper = r[1];
@@ -132,7 +175,8 @@ function resolveClub() {
       if (!s.exists) { lsSet(CLUB_KEY, null); gate.err = "That club no longer exists."; showGate(isSuper ? "super" : "noclub"); return; }
       enterClub(code, s.data());
     });
-  }).catch(function (e) { gate.err = errText(e); showGate(me ? "noclub" : "signin"); });
+  }).catch(function (e) { gate.err = errText(e); showGate(me ? "noclub" : "signin"); })
+    .then(function () { watchdog(false); });
 }
 function resolveInvite(tok) {
   fs.collection("invites").doc(tok).get().then(function (s) {
