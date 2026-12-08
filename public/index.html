@@ -897,7 +897,10 @@ function render() {
   var html = "";
   if (state.error) html += '<div class="banner warn">' + esc(state.error) + "</div>";
   if (false) html += '<div class="banner warn">Shared storage isn\'t available here, so everything you enter is kept only in this browser. Open the app from its claude.ai link while signed in to share it with the club.</div>';
-  if (readOnly && clubCode) html += '<div class="banner">You can see your club\'s match results. Club and match admins run the matches.</div>';
+  var unconf = window.FMM && FMM.needsConfirm && FMM.needsConfirm();
+  if (unconf) html += '<div class="banner warn" role="alert">You\'re a ' + esc(unconf.role) + ', but you can\'t run matches until you confirm your email address (<b>' + esc(unconf.email) + '</b>). Open the confirmation email we sent you and tap its link, then tap <b>I\'ve confirmed it</b>. ' +
+    '<span class="row" style="margin-top:8px"><button class="btn sm primary" type="button" data-acct="verify-check">I\'ve confirmed it</button> <button class="btn sm" type="button" data-acct="verify">Send the email again</button></span></div>';
+  else if (readOnly && clubCode) html += '<div class="banner">You can see your club\'s match results. Club and match admins run the matches.</div>';
   if (!loaded && !state.error) html += '<div class="banner">Loading the club\'s anglers, pegs and matches…</div>';
   else if (ui.tab === "match") html += viewMatch();
   else if (ui.tab === "anglers") html += viewAnglers();
@@ -1889,6 +1892,19 @@ function enterClub(code, data) {
   refreshToken();
 }
 
+/* Pick up a newly confirmed email address: refresh the account and its sign-in token (the database reads the token). */
+var checkingConfirm = false;
+function checkConfirmed(tapped) {
+  if (!me || me.emailVerified || checkingConfirm) return;
+  checkingConfirm = true;
+  me.reload().then(function () { return me.emailVerified ? me.getIdToken(true) : null; }).then(function () {
+    checkingConfirm = false;
+    if (me.emailVerified) { toast("Email confirmed. You can run matches now."); watchRole(); }
+    else if (tapped) toast("It isn't confirmed yet. Open the link in the email from us, then tap again.");
+  }, function (e) { checkingConfirm = false; if (tapped) toast(errText(e)); });
+}
+document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible" && window.FMM && FMM.needsConfirm()) checkConfirmed(false); });
+
 function watchRole() {
   if (memberUnsub) { memberUnsub(); memberUnsub = null; }
   if (membersUnsub) { membersUnsub(); membersUnsub = null; }
@@ -1979,6 +1995,8 @@ function copyInvite(anglerId) {
 window.FMM = {
   isAdmin: function () { return role === "admin" || role === "super" || role === "match"; }, // anglers, contact details, invites
   matchOnly: function () { return role === "match"; },
+  // A Match or Club Admin who hasn't confirmed their email yet: the database won't let them change anything.
+  needsConfirm: function () { return me && !me.emailVerified && (role === "admin" || role === "match") ? { role: ROLE_NAME[role], email: me.email } : null; },
   resultsOnly: function () { return role === "user"; }, // members see results only // Match Admin: no waters, branding or members
   contact: function (id) { return contacts[id] || null; },
   joined: function (email) { email = String(email || "").toLowerCase(); return !!email && members.some(function (m) { return m.email === email; }); },
@@ -2629,7 +2647,8 @@ document.addEventListener("click", function (ev) {
     case "alerts-on": enableAlerts(); break;
     case "alerts-off": disableAlerts(); break;
     case "panel": acct.panel = !acct.panel; meDraft = null; renderAcct(); break;
-    case "verify": if (me) me.sendEmailVerification().then(function () { toast("Sent. Open the link, then reload this page."); }, function (e) { toast(errText(e)); }); break;
+    case "verify": if (me) me.sendEmailVerification().then(function () { toast("Sent to " + me.email + ". Open the link in it, then tap I've confirmed it."); }, function (e) { toast(errText(e)); }); break;
+    case "verify-check": checkConfirmed(true); break;
     case "role": setRole(uid, b.getAttribute("data-role")); break;
     case "rm": if (!armed("rm-" + uid)) return armPanel("rm-" + uid); ui.armed = null; removeMember(uid); break;
     case "backup": downloadBackup(); break;
