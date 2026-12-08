@@ -73,6 +73,8 @@ main { padding-block: 20px 60px; display: grid; gap: 18px; }
 .station-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .station-head .step { font-family: var(--font-display); font-size: .85rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
 .station-head .aside { margin-left: auto; color: var(--muted); font-size: .9rem; }
+.station-head.fold { cursor: pointer; user-select: none; -webkit-user-select: none; }
+.station-head.fold .chev { color: var(--muted); font-size: 1rem; width: 1em; text-align: center; }
 .muted { color: var(--muted); }
 .small { font-size: .86rem; }
 
@@ -932,6 +934,7 @@ function viewMatch() {
   h += "</section>";
 
   // 2. Pegs and draw
+  var s2 = h.length;
   h += '<section class="station"><div class="station-head"><span class="step">Step 2</span><h3>Pegs and draw</h3><span class="aside">' + availPegs.length + " pegs for " + present.length + " anglers</span></div>";
   if (st === "setup") {
     if (!water) h += '<div class="empty">This match isn\'t linked to a water. Delete it and start again, choosing the water.</div>';
@@ -959,14 +962,20 @@ function viewMatch() {
         '<button class="btn' + (armed("undo") ? " confirm" : "") + '" data-act="undo-draw"' + dis + ">" + (armed("undo") ? "Tap again to undo" : "Undo draw") + "</button>") + "</div>";
     if (m.drawnAt) h += '<div class="small muted">Drawn ' + esc(new Date(m.drawnAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })) + "</div>";
   }
-  h += "</section>";
+  h = foldSection(h, s2, "pegs");
 
   // 3. Match timer (comes before the weigh-in on match day)
-  h += timerStation(m);
+  var rows = (m.results || []).slice().sort(function (a, b) { return pegSort({ label: a.peg }, { label: b.peg }); });
+  var doneCount = rows.filter(function (r) { return r.weightGrams != null || r.dnw; }).length;
+  // the weigh-in appears once the timer has started (or weights exist, or the organiser skipped the timer)
+  var showWeigh = st !== "setup" && (!!m.timerEnd || doneCount > 0 || ui.skipTimer === m.id);
+  // results appear once every angler has a weight or DNW
+  var showResults = showWeigh && rows.length > 0 && doneCount === rows.length;
+  h += timerStation(m, st !== "setup" && !showWeigh);
 
   // 4. Weigh-in
-  if (st !== "setup") {
-    var rows = (m.results || []).slice().sort(function (a, b) { return pegSort({ label: a.peg }, { label: b.peg }); });
+  if (showWeigh) {
+    var s4 = h.length;
     h += '<section class="station"><div class="station-head"><span class="step">Step 4</span><h3>Weigh-in</h3><span class="aside">' + rows.filter(function (r) { return r.weightGrams != null || r.dnw; }).length + " of " + rows.length + " done</span></div>";
     h += '<div class="small muted">Enter each net in pounds, ounces and drams (16 drams to the ounce). Leave drams blank if you don\'t weigh to the dram. Tick DNW for anyone who didn\'t weigh. Saved as you type.</div>';
     h += '<div class="table-wrap"><table class="weigh"><thead><tr><th>Peg</th><th>Angler</th><th>Weight</th><th>DNW</th></tr></thead><tbody>' + rows.map(function (r) {
@@ -977,19 +986,34 @@ function viewMatch() {
         '<input type="text" class="wt sm" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" id="oz-' + esc(r.anglerId) + '" data-act="weight" data-id="' + esc(r.anglerId) + '" value="' + (w ? w.oz : "") + '" aria-label="' + esc(r.anglerName) + ' ounces"' + d + '><span class="unit">oz</span>' +
         '<input type="text" class="wt sm" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" id="dr-' + esc(r.anglerId) + '" data-act="weight" data-id="' + esc(r.anglerId) + '" value="' + (w && w.dr ? w.dr : "") + '" aria-label="' + esc(r.anglerName) + ' drams"' + d + '><span class="unit">dr</span></td>' +
         '<td><input type="checkbox" data-act="dnw" data-id="' + esc(r.anglerId) + '"' + (r.dnw ? " checked" : "") + (readOnly ? " disabled" : "") + ' aria-label="' + esc(r.anglerName) + ' did not weigh"></td></tr>';
-    }).join("") + "</tbody></table></div></section>";
+    }).join("") + "</tbody></table></div>";
+    if (!showResults) h += '<div class="small muted">The results appear here once every angler has a weight or DNW.</div>';
+    h = foldSection(h + "</section>", s4, "weigh");
+  }
 
-    // 5. Results
+  // 5. Results
+  if (showResults) {
     var missing = rows.filter(function (r) { return r.weightGrams == null && !r.dnw; }).length;
+    var s5 = h.length;
     h += '<section class="station"><div class="station-head"><span class="step">Step 5</span><h3>Results</h3><span class="aside">Heaviest first</span></div>' + resultsTable(m);
     h += '<div class="row"><button class="btn primary big' + (armed("finish") ? " confirm" : "") + '" data-act="finish"' + dis + ">" +
       (armed("finish") ? (missing ? "Tap again: " + missing + " without a weight will be DNW" : "Tap again to finish") : "Finish match and save results") + "</button>" +
       '<button class="btn" data-act="fb" data-id="' + esc(m.id) + '">Facebook post</button></div>';
     if (ui.fbFor === m.id) h += fbBox(m);
-    h += "</section>";
+    h = foldSection(h + "</section>", s5, "results");
   }
 
   return h;
+}
+
+// Collapsible match day sections: tap the heading to fold or open. Folded keeps just the heading row.
+function foldSection(h, start, key) {
+  var sec = h.slice(start), closed = !!(ui.folded && ui.folded[key]);
+  var headEnd = sec.indexOf("</div>", sec.indexOf('class="station-head"')) + 6;
+  var head = sec.slice(0, headEnd).replace('<div class="station-head">',
+    '<div class="station-head fold" data-act="fold" data-id="' + key + '" role="button" tabindex="0" aria-expanded="' + !closed + '">');
+  head = head.slice(0, -6) + '<span class="chev" aria-hidden="true">' + (closed ? "&#9656;" : "&#9662;") + "</span></div>";
+  return h.slice(0, start) + head + (closed ? "</section>" : sec.slice(headEnd));
 }
 
 /* ---------- match timer ---------- */
@@ -998,7 +1022,7 @@ function fmtLeft(ms) {
   var t = Math.max(0, Math.ceil(ms / 1000)), h = Math.floor(t / 3600), mi = Math.floor(t % 3600 / 60), se = t % 60;
   return (h ? h + ":" + String(mi).padStart(2, "0") : String(mi)) + ":" + String(se).padStart(2, "0");
 }
-function timerStation(m) {
+function timerStation(m, weighHidden) {
   var dis = readOnly ? " disabled" : "";
   var mins = m.timerMinutes || 300;
   var h = '<section class="station timer"><div class="station-head"><span class="step">Step 3</span><h3>Match timer</h3>';
@@ -1007,7 +1031,8 @@ function timerStation(m) {
       '<div class="timer-set"><div class="field"><label for="t-h">Hours</label><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" id="t-h" value="' + Math.floor(mins / 60) + '"' + dis + '></div>' +
       '<div class="field"><label for="t-m">Minutes</label><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" id="t-m" value="' + (mins % 60) + '"' + dis + '></div>' +
       '<button class="btn primary" data-act="timer-start"' + dis + '>Start timer: all in now</button></div>' +
-      '<div class="small muted">Everyone with the app open sees the same countdown.</div>';
+      '<div class="small muted">Everyone with the app open sees the same countdown.</div>' +
+      (weighHidden ? '<div class="small muted">The weigh-in appears once the timer starts. <button class="linkbtn" data-act="skip-timer">Go to the weigh-in without a timer</button></div>' : "");
   } else {
     var left = new Date(m.timerEnd) - Date.now();
     h += '<span class="aside">All in ' + esc(hhmm(m.timerStart)) + " · All out " + esc(hhmm(m.timerEnd)) + "</span></div>" +
@@ -1434,6 +1459,8 @@ document.addEventListener("click", function (ev) {
       if (i >= 0) ex.splice(i, 1); else ex.push(id);
       updDoc("matches", m.id, { excludedPegs: ex }); break;
     case "draw": doDraw(m); break;
+    case "fold": ui.folded = ui.folded || {}; ui.folded[id] = !ui.folded[id]; render(); break;
+    case "skip-timer": ui.skipTimer = m.id; render(); break;
     case "timer-start":
       var th = parseInt(document.getElementById("t-h").value, 10) || 0, tm = parseInt(document.getElementById("t-m").value, 10) || 0, total = th * 60 + tm;
       if (total < 1 || total > 24 * 60) { toast("Enter a match length between 1 minute and 24 hours"); break; }
@@ -1614,6 +1641,7 @@ function onSortHead(th) {
 }
 document.addEventListener("click", function (ev) { var th = ev.target.closest && ev.target.closest("th.sortable"); if (th) onSortHead(th); });
 document.addEventListener("keydown", function (ev) { if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches && ev.target.matches("th.sortable")) { ev.preventDefault(); onSortHead(ev.target); } });
+document.addEventListener("keydown", function (ev) { if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches && ev.target.matches(".station-head.fold")) { ev.preventDefault(); ev.target.click(); } });
 var sortPending = false;
 new MutationObserver(function () { if (sortPending) return; sortPending = true; requestAnimationFrame(function () { sortPending = false; sortAll(); }); })
   .observe(document.getElementById("mh-root"), { childList: true, subtree: true });
@@ -2476,8 +2504,8 @@ var HOWTO = [
   { id: "match", title: "Match Admins", body:
     "<p>Match Admins run match day and look after the anglers list. They can't change waters and pegs, branding or members.</p>" +
     "<h4>Running a match</h4><ol><li><b>Match day</b>: choose the water and date, then tick who's fishing. Leave out any pegs you don't want in this match.</li>" +
-    "<li>Tap <b>Draw pegs for …</b> to give each angler a random peg.</li><li>When everyone is at their peg, tap <b>Start timer: all in now</b> (just under the draw). Phones with alerts on are told at all out.</li>" +
-    "<li>Enter each weight in <b>lb, oz and dr</b>, or tick DNW for anyone who didn't weigh.</li><li>Tap <b>Finish match and save results</b>. The results appear in weight order.</li></ol>" +
+    "<li>Tap <b>Draw pegs for …</b> to give each angler a random peg.</li><li>When everyone is at their peg, tap <b>Start timer: all in now</b> (just under the draw). Phones with alerts on are told at all out. The weigh-in appears once the timer starts.</li>" +
+    "<li>Enter each weight in <b>lb, oz and dr</b>, or tick DNW for anyone who didn't weigh.</li><li>Once everyone has a weight or DNW, the results appear in weight order. Tap <b>Finish match and save results</b>.</li><li>Tap the heading of the pegs, weigh-in or results section to fold it away, and again to open it.</li></ol>" +
     "<h4>Results</h4><p>Each finished match has a <b>PDF</b> button and a ready-made <b>Facebook post</b> to copy. If a weight was wrong, tap <b>Reopen to correct weights</b>.</p>" +
     "<h4>Anglers</h4><p>Add anglers with their email and contact number, then tap <b>Invite</b> to email them their link from your own email app. " +
     "<b>Import a list of anglers</b> takes one per line: name, email, number (paste from a spreadsheet or choose a CSV file).</p>" },
