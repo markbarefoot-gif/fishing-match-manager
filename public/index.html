@@ -73,8 +73,9 @@ main { padding-block: 20px 60px; display: grid; gap: 18px; }
 .station-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .station-head .step { font-family: var(--font-display); font-size: .85rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
 .station-head .aside { margin-left: auto; color: var(--muted); font-size: .9rem; }
-.station-head.fold { cursor: pointer; user-select: none; -webkit-user-select: none; }
-.station-head.fold .chev { color: var(--muted); font-size: 1rem; width: 1em; text-align: center; }
+.station-head.fold { align-items: center; flex-wrap: nowrap; cursor: pointer; user-select: none; -webkit-user-select: none; }
+.station-head.fold .aside { text-align: right; }
+.station-head.fold .chev { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: 0 0 44px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--line); color: var(--fg); font-size: 1.6rem; line-height: 1; align-self: center; }
 .muted { color: var(--muted); }
 .small { font-size: .86rem; }
 
