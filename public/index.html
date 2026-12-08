@@ -961,10 +961,13 @@ function viewMatch() {
   }
   h += "</section>";
 
-  // 3. Weigh-in
+  // 3. Match timer (comes before the weigh-in on match day)
+  h += timerStation(m);
+
+  // 4. Weigh-in
   if (st !== "setup") {
     var rows = (m.results || []).slice().sort(function (a, b) { return pegSort({ label: a.peg }, { label: b.peg }); });
-    h += '<section class="station"><div class="station-head"><span class="step">Step 3</span><h3>Weigh-in</h3><span class="aside">' + rows.filter(function (r) { return r.weightGrams != null || r.dnw; }).length + " of " + rows.length + " done</span></div>";
+    h += '<section class="station"><div class="station-head"><span class="step">Step 4</span><h3>Weigh-in</h3><span class="aside">' + rows.filter(function (r) { return r.weightGrams != null || r.dnw; }).length + " of " + rows.length + " done</span></div>";
     h += '<div class="small muted">Enter each net in pounds, ounces and drams (16 drams to the ounce). Leave drams blank if you don\'t weigh to the dram. Tick DNW for anyone who didn\'t weigh. Saved as you type.</div>';
     h += '<div class="table-wrap"><table class="weigh"><thead><tr><th>Peg</th><th>Angler</th><th>Weight</th><th>DNW</th></tr></thead><tbody>' + rows.map(function (r) {
       var w = r.weightGrams != null ? fromGrams(r.weightGrams) : null;
@@ -976,9 +979,9 @@ function viewMatch() {
         '<td><input type="checkbox" data-act="dnw" data-id="' + esc(r.anglerId) + '"' + (r.dnw ? " checked" : "") + (readOnly ? " disabled" : "") + ' aria-label="' + esc(r.anglerName) + ' did not weigh"></td></tr>';
     }).join("") + "</tbody></table></div></section>";
 
-    // 4. Results
+    // 5. Results
     var missing = rows.filter(function (r) { return r.weightGrams == null && !r.dnw; }).length;
-    h += '<section class="station"><div class="station-head"><span class="step">Step 4</span><h3>Results</h3><span class="aside">Heaviest first</span></div>' + resultsTable(m);
+    h += '<section class="station"><div class="station-head"><span class="step">Step 5</span><h3>Results</h3><span class="aside">Heaviest first</span></div>' + resultsTable(m);
     h += '<div class="row"><button class="btn primary big' + (armed("finish") ? " confirm" : "") + '" data-act="finish"' + dis + ">" +
       (armed("finish") ? (missing ? "Tap again: " + missing + " without a weight will be DNW" : "Tap again to finish") : "Finish match and save results") + "</button>" +
       '<button class="btn" data-act="fb" data-id="' + esc(m.id) + '">Facebook post</button></div>';
@@ -986,8 +989,6 @@ function viewMatch() {
     h += "</section>";
   }
 
-  // Final step: match timer
-  h += timerStation(m);
   return h;
 }
 
@@ -1000,7 +1001,7 @@ function fmtLeft(ms) {
 function timerStation(m) {
   var dis = readOnly ? " disabled" : "";
   var mins = m.timerMinutes || 300;
-  var h = '<section class="station timer"><div class="station-head"><h3>Match timer</h3>';
+  var h = '<section class="station timer"><div class="station-head"><span class="step">Step 3</span><h3>Match timer</h3>';
   if (!m.timerEnd) {
     h += '<span class="aside">Not started</span></div>' +
       '<div class="timer-set"><div class="field"><label for="t-h">Hours</label><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" id="t-h" value="' + Math.floor(mins / 60) + '"' + dis + '></div>' +
@@ -2475,7 +2476,7 @@ var HOWTO = [
   { id: "match", title: "Match Admins", body:
     "<p>Match Admins run match day and look after the anglers list. They can't change waters and pegs, branding or members.</p>" +
     "<h4>Running a match</h4><ol><li><b>Match day</b>: choose the water and date, then tick who's fishing. Leave out any pegs you don't want in this match.</li>" +
-    "<li>Tap <b>Draw pegs for …</b> to give each angler a random peg.</li><li>At the bottom of the page, tap <b>Start timer: all in now</b>. Phones with alerts on are told at all out.</li>" +
+    "<li>Tap <b>Draw pegs for …</b> to give each angler a random peg.</li><li>When everyone is at their peg, tap <b>Start timer: all in now</b> (just under the draw). Phones with alerts on are told at all out.</li>" +
     "<li>Enter each weight in <b>lb, oz and dr</b>, or tick DNW for anyone who didn't weigh.</li><li>Tap <b>Finish match and save results</b>. The results appear in weight order.</li></ol>" +
     "<h4>Results</h4><p>Each finished match has a <b>PDF</b> button and a ready-made <b>Facebook post</b> to copy. If a weight was wrong, tap <b>Reopen to correct weights</b>.</p>" +
     "<h4>Anglers</h4><p>Add anglers with their email and contact number, then tap <b>Invite</b> to email them their link from your own email app. " +
