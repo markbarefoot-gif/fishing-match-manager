@@ -2,8 +2,8 @@
 
 A web app for running angling club match days: the peg draw, the match timer, the weigh-in in lb, oz and drams, results, PDFs and Facebook-ready posts. Many clubs can use it; each club's anglers and results are private to that club.
 
-**Live:** https://fishing-match-manager.web.app
-**User guide:** https://fishing-match-manager.web.app/how-to
+**Live:** https://matchmanager.loddonapps.co.uk (also https://fishing-match-manager.web.app)
+**User guide:** https://matchmanager.loddonapps.co.uk/how-to
 
 ## What it does
 
