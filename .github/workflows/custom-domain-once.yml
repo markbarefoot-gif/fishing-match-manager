@@ -1,0 +1,55 @@
+# One-off: connect matchmanager.loddonapps.co.uk to Hosting site fishing-match-manager (and Auth authorised domains if used).
+# Results are written as notices on the check run. Delete after use.
+name: Connect custom domain (one-off)
+on:
+  push:
+    branches: [claude/project-thread-tyubgu]
+    paths: [".github/workflows/custom-domain-once.yml"]
+permissions:
+  contents: read
+jobs:
+  connect:
+    runs-on: ubuntu-latest
+    env:
+      P: fishing-match-manager
+      SITE: fishing-match-manager
+      DOMAIN: matchmanager.loddonapps.co.uk
+      AUTH: "1"
+    steps:
+      - name: Sign in
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          gcloud auth activate-service-account --key-file="$RUNNER_TEMP/sa.json" --quiet
+          rm "$RUNNER_TEMP/sa.json"
+      - name: Hosting custom domain
+        run: |
+          T=$(gcloud auth print-access-token); echo "::add-mask::$T"
+          H=(-H "Authorization: Bearer $T" -H "X-Goog-User-Project: $P" -H "Content-Type: application/json")
+          B="https://firebasehosting.googleapis.com/v1beta1/projects/$P/sites/$SITE/customDomains"
+          R=$(curl -s "${H[@]}" "$B/$DOMAIN")
+          if ! echo "$R" | jq -e '.name' >/dev/null; then
+            echo "== create"; C=$(curl -s "${H[@]}" -X POST "$B?customDomainId=$DOMAIN" -d '{}'); echo "$C" | jq -c .
+            echo "$C" | jq -e '.error' >/dev/null && echo "::error::create failed: $(echo "$C" | jq -c .error.message)"
+          fi
+          for i in 1 2 3 4 5 6 7 8 9; do
+            sleep 10
+            R=$(curl -s "${H[@]}" "$B/$DOMAIN")
+            echo "$R" | jq -c '.cert.verification.dns.desired // empty' | grep -q . && break
+          done
+          echo "$R" | jq -c .
+          echo "::notice::state host=$(echo "$R" | jq -r .hostState) own=$(echo "$R" | jq -r .ownershipState) cert=$(echo "$R" | jq -r .cert.state)"
+          echo "$R" | jq -c '.requiredDnsUpdates.desired[]?.records[]?, .cert.verification.dns.desired[]?.records[]?' | while read -r L; do echo "::notice::dns $L"; done
+      - name: Auth authorised domains
+        if: env.AUTH == '1'
+        run: |
+          T=$(gcloud auth print-access-token); echo "::add-mask::$T"
+          H=(-H "Authorization: Bearer $T" -H "X-Goog-User-Project: $P" -H "Content-Type: application/json")
+          C="https://identitytoolkit.googleapis.com/admin/v2/projects/$P/config"
+          D=$(curl -s "${H[@]}" "$C" | jq -c '.authorizedDomains')
+          echo "before: $D"
+          [ "$D" = "null" ] && { echo "::error::could not read Auth config"; exit 1; }
+          N=$(echo "$D" | jq -c --arg d "$DOMAIN" 'map(select(. != $d)) + [$d]')
+          A=$(curl -s "${H[@]}" -X PATCH "$C?updateMask=authorizedDomains" -d "{\"authorizedDomains\":$N}" | jq -c '.authorizedDomains')
+          echo "::notice::auth domains $A"
