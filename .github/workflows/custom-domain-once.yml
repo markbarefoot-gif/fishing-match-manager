@@ -1,4 +1,4 @@
-# One-off: connect matchmanager.loddonapps.co.uk to Hosting site fishing-match-manager (and Auth authorised domains if used).
+# One-off: connect loddonapps.co.uk subdomain (status re-check). Delete after use.
 # Results are written as notices on the check run. Delete after use.
 name: Connect custom domain (one-off)
 on:
